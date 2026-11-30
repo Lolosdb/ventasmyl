@@ -1105,33 +1105,30 @@ window.openAppEmail = function(email = '', subject = '', body = '', forcedMode =
     }
 
     const workEmail = window.getWorkEmailAddress();
+    // En mailto: la dirección va justo tras el esquema sin "//" y manteniendo "@" sin codificar
+    const safeMailtoAddress = encodeURI(cleanEmail.replace(/\s*([,;])\s*/g, '$1'))
+        .replace(/[#?&]/g, c => encodeURIComponent(c));
     const queryParts = [];
     if (subject) queryParts.push(`subject=${encodeURIComponent(subject)}`);
     if (body) queryParts.push(`body=${encodeURIComponent(body)}`);
-    const mailtoUrl = `mailto:${cleanEmail}${queryParts.length ? '?' + queryParts.join('&') : ''}`;
+    const mailtoPath = `${safeMailtoAddress}${queryParts.length ? '?' + queryParts.join('&') : ''}`;
+    const mailtoUrl = `mailto:${mailtoPath}`;
 
     const isAndroid = /Android/i.test(navigator.userAgent || '');
 
-    if (mode === 'gmail') {
-        if (isAndroid) {
-            const composeParams = [`to=${encodeURIComponent(cleanEmail)}`];
-            if (subject) composeParams.push(`subject=${encodeURIComponent(subject)}`);
-            if (body) composeParams.push(`body=${encodeURIComponent(body)}`);
-            const intentUrl = `intent://compose?${composeParams.join('&')}#Intent;scheme=mailto;package=com.google.android.gm;S.browser_fallback_url=${encodeURIComponent(mailtoUrl)};end`;
-            window.location.href = intentUrl;
-            return;
-        } else {
-            const gmailWeb = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(cleanEmail)}${workEmail ? '&authuser=' + encodeURIComponent(workEmail) : ''}${subject ? '&su=' + encodeURIComponent(subject) : ''}${body ? '&body=' + encodeURIComponent(body) : ''}`;
-            window.open(gmailWeb, '_blank');
-            return;
-        }
+    if (mode === 'gmail' && !isAndroid) {
+        const gmailWeb = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(cleanEmail)}${workEmail ? '&authuser=' + encodeURIComponent(workEmail) : ''}${subject ? '&su=' + encodeURIComponent(subject) : ''}${body ? '&body=' + encodeURIComponent(body) : ''}`;
+        window.open(gmailWeb, '_blank');
+        return;
     }
 
-    if (mode === 'outlook' && isAndroid) {
-        const composeParams = [`to=${encodeURIComponent(cleanEmail)}`];
-        if (subject) composeParams.push(`subject=${encodeURIComponent(subject)}`);
-        if (body) composeParams.push(`body=${encodeURIComponent(body)}`);
-        const intentUrl = `intent://compose?${composeParams.join('&')}#Intent;scheme=mailto;package=com.microsoft.office.outlook;S.browser_fallback_url=${encodeURIComponent(mailtoUrl)};end`;
+    const androidEmailPackages = {
+        gmail: 'com.google.android.gm',
+        outlook: 'com.microsoft.office.outlook'
+    };
+
+    if (isAndroid && androidEmailPackages[mode]) {
+        const intentUrl = `intent:${mailtoPath}#Intent;scheme=mailto;package=${androidEmailPackages[mode]};S.browser_fallback_url=${encodeURIComponent(mailtoUrl)};end`;
         window.location.href = intentUrl;
         return;
     }
