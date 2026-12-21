@@ -59,20 +59,21 @@ class DataManager {
 
     async init() {
         await this.db.init();
+        const currentYear = new Date().getFullYear();
+
         // Cargar objetivos por defecto si no existen
         const goals = await this.db.get('config', 'goals');
         if (!goals) {
             await this.db.put('config', {
                 key: 'goals',
-                // Default detailed goals for 3%, 4%, 5%
-                data3: [10710, 38039, 57372, 40860, 52467, 58145, 77911, 74852, 44996, 43557, 17640, 12600],
-                data4: [11305, 40152, 60560, 43130, 55382, 61376, 82240, 79011, 47496, 45977, 18620, 13300],
-                data5: [11900, 42265, 63747, 45400, 58297, 64606, 86568, 83169, 49996, 48397, 19600, 14000]
+                ...this._getDefaultGoals()
             });
         }
 
+        // Autorreparación segura si la edición de 2027 sobrescribió config.goals de 2026
+        await this._repairGoals2027LeakIfNeeded(currentYear);
+
         // Auto-create current year if missing (e.g. first run on Jan 1st)
-        const currentYear = new Date().getFullYear();
         const created = await this.ensureYearExists(currentYear);
 
         // 3. Departments Default Seed
@@ -264,21 +265,7 @@ class DataManager {
     }
 
 
-    async getDetailedGoals(year = null) {
-        const currentYear = new Date().getFullYear();
-        const targetYear = year !== null && year !== undefined ? parseInt(year, 10) : currentYear;
-
-        if (!Number.isNaN(targetYear) && targetYear < currentYear) {
-            const history = await this.getGoalsHistory();
-            if (history[String(targetYear)] && history[String(targetYear)].data3) {
-                return history[String(targetYear)];
-            }
-        }
-
-        const stored = await this.db.get('config', 'goals');
-        if (stored && stored.data3) return stored;
-
-        // Fallback defaults if key missing or old structure
+    _getDefaultGoals() {
         return {
             data3: [10710, 38039, 57372, 40860, 52467, 58145, 77911, 74852, 44996, 43557, 17640, 12600],
             data4: [11305, 40152, 60560, 43130, 55382, 61376, 82240, 79011, 47496, 45977, 18620, 13300],
@@ -286,32 +273,126 @@ class DataManager {
         };
     }
 
+    _getZeroGoals() {
+        return {
+            data3: Array(12).fill(0),
+            data4: Array(12).fill(0),
+            data5: Array(12).fill(0)
+        };
+    }
+
+    _normalizeGoalsObject(goalsData) {
+        const normalizeArr = (arr) => {
+            const out = Array(12).fill(0);
+            if (Array.isArray(arr)) {
+                for (let i = 0; i < 12; i++) {
+                    out[i] = parseFloat(arr[i]) || 0;
+                }
+            }
+            return out;
+        };
+        return {
+            data3: normalizeArr(goalsData?.data3),
+            data4: normalizeArr(goalsData?.data4),
+            data5: normalizeArr(goalsData?.data5)
+        };
+    }
+
+    async _repairGoals2027LeakIfNeeded(currentYear) {
+        const flag = await this.db.get('config', 'goals_2027_leak_repaired_v1');
+        if (flag && (flag.done || flag.goals_2027_leak_repaired_v1)) return false;
+
+        const [storedGoals, history] = await Promise.all([
+            this.db.get('config', 'goals'),
+            this.getGoalsHistory()
+        ]);
+
+        const currKey = String(currentYear);
+        const nextKey = String(currentYear + 1);
+        const snapCurr = history[currKey];
+        const snapNext = history[nextKey];
+
+        let repaired = false;
+        if (storedGoals && storedGoals.data3 && snapCurr && snapCurr.data3 && snapNext && snapNext.data3) {
+            const normStored = JSON.stringify(this._normalizeGoalsObject(storedGoals));
+            const normCurr = JSON.stringify(this._normalizeGoalsObject(snapCurr));
+            const normNext = JSON.stringify(this._normalizeGoalsObject(snapNext));
+
+            if (normStored === normNext && normCurr !== normNext) {
+                const restored = this._normalizeGoalsObject(snapCurr);
+                await this.db.put('config', { key: 'goals', ...restored });
+                repaired = true;
+                console.log(`[Autorreparación] Restaurados objetivos de ${currKey} desde goals_history (sobrescritos por ${nextKey}).`);
+            }
+        }
+
+        await this.db.put('config', {
+            key: 'goals_2027_leak_repaired_v1',
+            goals_2027_leak_repaired_v1: true,
+            done: true,
+            repaired,
+            checkedAt: new Date().toISOString()
+        });
+        return repaired;
+    }
+
+    async getDetailedGoals(year = null) {
+        const currentYear = new Date().getFullYear();
+        const parsedYear = (year !== null && year !== undefined && year !== '') ? parseInt(year, 10) : currentYear;
+        const targetYear = Number.isNaN(parsedYear) ? currentYear : parsedYear;
+
+        if (targetYear !== currentYear) {
+            const history = await this.getGoalsHistory();
+            const yearGoals = history[String(targetYear)];
+            if (yearGoals && yearGoals.data3) {
+                return this._normalizeGoalsObject(yearGoals);
+            }
+            return this._getZeroGoals();
+        }
+
+        const stored = await this.db.get('config', 'goals');
+        if (stored && stored.data3) return stored;
+
+        const history = await this.getGoalsHistory();
+        if (history[String(currentYear)] && history[String(currentYear)].data3) {
+            return this._normalizeGoalsObject(history[String(currentYear)]);
+        }
+
+        // Fallback defaults if key missing or old structure
+        return this._getDefaultGoals();
+    }
+
     async saveGoals(goalsData, year = null) {
         const currentYear = new Date().getFullYear();
-        const targetYear = year !== null && year !== undefined ? parseInt(year, 10) : currentYear;
-        const normalized = {
-            data3: [...(goalsData.data3 || Array(12).fill(0))],
-            data4: [...(goalsData.data4 || Array(12).fill(0))],
-            data5: [...(goalsData.data5 || Array(12).fill(0))]
-        };
+        const parsedYear = (year !== null && year !== undefined && year !== '') ? parseInt(year, 10) : currentYear;
+        const targetYear = Number.isNaN(parsedYear) ? currentYear : parsedYear;
+        const normalized = this._normalizeGoalsObject(goalsData);
 
-        if (Number.isNaN(targetYear) || targetYear >= currentYear) {
+        if (targetYear === currentYear) {
             await this.db.put('config', { key: 'goals', ...normalized });
+            await this.saveGoalsSnapshot(currentYear, normalized);
+        } else {
+            // Antes de guardar otro año, asegurar snapshot del año actual para no perderlo
+            const history = await this.getGoalsHistory();
+            if (!history[String(currentYear)] || !history[String(currentYear)].data3) {
+                const storedCurrent = await this.db.get('config', 'goals');
+                const currentSnapshot = (storedCurrent && storedCurrent.data3)
+                    ? this._normalizeGoalsObject(storedCurrent)
+                    : this._getDefaultGoals();
+                await this.saveGoalsSnapshot(currentYear, currentSnapshot);
+            }
+            await this.saveGoalsSnapshot(targetYear, normalized);
         }
-        await this.saveGoalsSnapshot(Number.isNaN(targetYear) ? currentYear : targetYear, normalized);
     }
 
     async updateGoal(level, monthIdx, value, year = null) {
         const currentYear = new Date().getFullYear();
-        const targetYear = year !== null && year !== undefined ? parseInt(year, 10) : currentYear;
+        const parsedYear = (year !== null && year !== undefined && year !== '') ? parseInt(year, 10) : currentYear;
+        const targetYear = Number.isNaN(parsedYear) ? currentYear : parsedYear;
         const goals = await this.getDetailedGoals(targetYear);
         const key = `data${level}`;
-        if (goals[key]) {
-            const copy = {
-                data3: [...(goals.data3 || Array(12).fill(0))],
-                data4: [...(goals.data4 || Array(12).fill(0))],
-                data5: [...(goals.data5 || Array(12).fill(0))]
-            };
+        if (goals && goals[key] && monthIdx >= 0 && monthIdx < 12) {
+            const copy = this._normalizeGoalsObject(goals);
             copy[key][monthIdx] = parseFloat(value) || 0;
             await this.saveGoals(copy, targetYear);
         }
@@ -326,11 +407,7 @@ class DataManager {
     async saveGoalsSnapshot(year, goalsData) {
         const yearStr = String(year);
         const history = await this.getGoalsHistory();
-        const nextSnapshot = {
-            data3: [...(goalsData.data3 || [])],
-            data4: [...(goalsData.data4 || [])],
-            data5: [...(goalsData.data5 || [])]
-        };
+        const nextSnapshot = this._normalizeGoalsObject(goalsData);
         const prevSnapshot = history[yearStr];
         if (prevSnapshot && JSON.stringify(prevSnapshot) === JSON.stringify(nextSnapshot)) {
             return;
@@ -340,16 +417,12 @@ class DataManager {
     }
 
     // Devuelve los objetivos para un año concreto:
-    //   - Año actual → objetivos activos (siempre en vivo, sincronizados en snapshot)
-    //   - Año pasado → snapshot guardada, o null si no existe
+    //   - Año actual → objetivos activos
+    //   - Otro año → snapshot guardada, o null si no existe
     async getGoalsForYear(year) {
         const currentYear = new Date().getFullYear();
-        if (parseInt(year, 10) >= currentYear) {
-            const history = await this.getGoalsHistory();
-            if (parseInt(year, 10) > currentYear && history[String(year)]) {
-                return history[String(year)];
-            }
-            return await this.getDetailedGoals();
+        if (parseInt(year, 10) === currentYear) {
+            return await this.getDetailedGoals(currentYear);
         }
         const history = await this.getGoalsHistory();
         return history[String(year)] || null;
@@ -485,36 +558,37 @@ class DataManager {
      */
     async flushPendingClientSync(url = null, filename = 'Clientes_CON_COORDENADAS.xlsx') {
         if (this._isFlushingClientSync) {
-            return { success: false, busy: true };
+            return { success: false, busy: true, synced: 0, flushed: 0 };
         }
         const pending = await this.getPendingClientOps();
         if (pending.length === 0) {
-            return { success: true, synced: 0, pendingCount: 0 };
+            return { success: true, synced: 0, flushed: 0, pendingCount: 0 };
         }
 
         const scriptUrl = url || localStorage.getItem('apps_script_url') ||
             (typeof DEFAULT_SCRIPT_URL !== 'undefined' ? DEFAULT_SCRIPT_URL : (typeof GOOGLE_SCRIPT_URL !== 'undefined' ? GOOGLE_SCRIPT_URL : ''));
 
         if (!scriptUrl || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-            return { success: false, offline: true, pendingCount: pending.length };
+            return { success: false, offline: true, synced: 0, flushed: 0, pendingCount: pending.length };
         }
 
         this._isFlushingClientSync = true;
         try {
             const res = await this.syncAllClientsToDriveExcel(scriptUrl, filename);
             if (res.success) {
+                const count = pending.length;
                 await this.clearPendingClientOps();
-                console.log(`[Cola Sync] Sincronizados con éxito ${pending.length} cambios pendientes con Google Drive.`);
+                console.log(`[Cola Sync] Sincronizados con éxito ${count} cambios pendientes con Google Drive.`);
                 if (typeof window !== 'undefined' && typeof window.onClientSyncQueueUpdated === 'function') {
                     window.onClientSyncQueueUpdated(0);
                 }
-                return { success: true, synced: pending.length, pendingCount: 0 };
+                return { success: true, synced: count, flushed: count, pendingCount: 0 };
             } else {
-                return { success: false, message: res.message, pendingCount: pending.length };
+                return { success: false, synced: 0, flushed: 0, message: res.message, pendingCount: pending.length };
             }
         } catch (err) {
             console.warn("[Cola Sync] No se pudo vaciar la cola aún:", err.message);
-            return { success: false, message: err.message, pendingCount: pending.length };
+            return { success: false, synced: 0, flushed: 0, message: err.message, pendingCount: pending.length };
         } finally {
             this._isFlushingClientSync = false;
         }
@@ -551,27 +625,69 @@ class DataManager {
                         return '';
                     };
 
-                    const clients = rawData.map(row => ({
-                        // Trim code and remove leading quotes/accents if present
-                        code: String(getValue(row, 'CODIGO', 'CÓDIGO') || '').replace(/^['´]+/, '').trim(),
-                        name: getValue(row, 'TIENDA', 'NOMBRE', 'CLIENTE'),
-                        nif: getValue(row, 'NIF', 'DNI'),
-                        email: getValue(row, 'MAIL', 'EMAIL', 'CORREO'),
-                        address: getValue(row, 'DIRECCION', 'DIRECCIÓN'),
-                        contact: getValue(row, 'CONTACTO'),
-                        location: getValue(row, 'POBLACION', 'POBLACIÓN', 'CIUDAD'),
-                        province: getValue(row, 'PROVINCIA'),
-                        cp: getValue(row, 'CP', 'C.P.', 'C.P', 'C. P.', 'CODIGO POSTAL', 'CÓDIGO POSTAL', 'COD POSTAL', 'COD. POSTAL'),
-                        phone: String(getValue(row, 'TELEFONO', 'TELÉFONO', 'MOVIL') || '').replace(/^['´]+/, '').trim(),
-                        phone2: String(getValue(row, 'TELEFONO 2', 'TELÉFONO 2', 'MOVIL 2') || '').replace(/^['´]+/, '').trim(),
-                        schedule: getValue(row, 'HORARIO', 'HORARIOS', 'SCHEDULE'),
-                        notes: getValue(row, 'NOTAS', 'OBSERVACIONES', 'NOTAS CLIENTE') || '',
-                        lastVisitDate: getValue(row, 'ULTIMA VISITA', 'ÚLTIMA VISITA', 'FECHA VISITA') || '',
-                        lastVisitNote: getValue(row, 'NOTA VISITA', 'COMENTARIO VISITA') || '',
-                        lat: getValue(row, 'LATITUD', 'LAT', 'LATITUDE'),
-                        lng: getValue(row, 'LONGITUD', 'LNG', 'LONG', 'LON', 'LONGITUDE'),
-                        createdAt: new Date().toISOString()
-                    })).filter(c => c.code && c.name);
+                    // Extraer columnas extra 14..20 por posición (AOA) para no perder metadatos de la hoja
+                    const extraColsByCode = new Map();
+                    try {
+                        const rawAoa = XLSX.utils.sheet_to_json(firstSheet, { header: 1 });
+                        if (Array.isArray(rawAoa) && rawAoa.length > 1) {
+                            let hdrIdx = 0;
+                            for (let i = 0; i < Math.min(rawAoa.length, 10); i++) {
+                                const rowStr = JSON.stringify(rawAoa[i] || []).toUpperCase();
+                                if (rowStr.includes('"CODIGO"') || rowStr.includes('"CÓDIGO"')) {
+                                    hdrIdx = i;
+                                    break;
+                                }
+                            }
+                            const colMap = this._getColumnMap(rawAoa[hdrIdx]);
+                            for (let rIdx = hdrIdx + 1; rIdx < rawAoa.length; rIdx++) {
+                                const r = rawAoa[rIdx];
+                                if (!Array.isArray(r)) continue;
+                                const rowCode = String(r[colMap.code] || '').replace(/^['´]+/, '').trim();
+                                if (!rowCode) continue;
+                                const slice = [];
+                                let hasExtra = false;
+                                for (let cIdx = 14; cIdx <= 20; cIdx++) {
+                                    const val = r[cIdx] !== undefined && r[cIdx] !== null ? r[cIdx] : '';
+                                    if (String(val).trim() !== '') hasExtra = true;
+                                    slice.push(val);
+                                }
+                                if (hasExtra) {
+                                    extraColsByCode.set(rowCode, slice);
+                                }
+                            }
+                        }
+                    } catch (extraErr) {
+                        console.warn("No se pudieron leer columnas extra 14..20:", extraErr);
+                    }
+
+                    const clients = rawData.map(row => {
+                        const code = String(getValue(row, 'CODIGO', 'CÓDIGO') || '').replace(/^['´]+/, '').trim();
+                        const item = {
+                            // Trim code and remove leading quotes/accents if present
+                            code,
+                            name: getValue(row, 'TIENDA', 'NOMBRE', 'CLIENTE'),
+                            nif: getValue(row, 'NIF', 'DNI'),
+                            email: getValue(row, 'MAIL', 'EMAIL', 'CORREO'),
+                            address: getValue(row, 'DIRECCION', 'DIRECCIÓN'),
+                            contact: getValue(row, 'CONTACTO'),
+                            location: getValue(row, 'POBLACION', 'POBLACIÓN', 'CIUDAD'),
+                            province: getValue(row, 'PROVINCIA'),
+                            cp: getValue(row, 'CP', 'C.P.', 'C.P', 'C. P.', 'CODIGO POSTAL', 'CÓDIGO POSTAL', 'COD POSTAL', 'COD. POSTAL'),
+                            phone: String(getValue(row, 'TELEFONO', 'TELÉFONO', 'MOVIL') || '').replace(/^['´]+/, '').trim(),
+                            phone2: String(getValue(row, 'TELEFONO 2', 'TELÉFONO 2', 'MOVIL 2') || '').replace(/^['´]+/, '').trim(),
+                            schedule: getValue(row, 'HORARIO', 'HORARIOS', 'SCHEDULE'),
+                            notes: getValue(row, 'NOTAS', 'OBSERVACIONES', 'NOTAS CLIENTE') || '',
+                            lastVisitDate: getValue(row, 'ULTIMA VISITA', 'ÚLTIMA VISITA', 'FECHA VISITA') || '',
+                            lastVisitNote: getValue(row, 'NOTA VISITA', 'COMENTARIO VISITA') || '',
+                            lat: getValue(row, 'LATITUD', 'LAT', 'LATITUDE'),
+                            lng: getValue(row, 'LONGITUD', 'LNG', 'LONG', 'LON', 'LONGITUDE'),
+                            createdAt: new Date().toISOString()
+                        };
+                        if (code && extraColsByCode.has(code)) {
+                            item._extraCols = extraColsByCode.get(code);
+                        }
+                        return item;
+                    }).filter(c => c.code && c.name);
 
                     if (clients.length > 0) {
                         const existingClients = await this.db.getAll('clients');
@@ -592,7 +708,7 @@ class DataManager {
                             if (c && c.code) mergedMap.set(String(c.code).trim(), c);
                         });
 
-                        // 2. Aplicamos los clientes entrantes del Excel (conservando notas y visitas locales si el Excel las trae en blanco)
+                        // 2. Aplicamos los clientes entrantes del Excel (conservando notas, visitas y _extraCols locales si el Excel las trae en blanco)
                         clients.forEach(incoming => {
                             const code = String(incoming.code).trim();
                             const prev = mergedMap.get(code);
@@ -603,7 +719,8 @@ class DataManager {
                                     notes: incoming.notes || prev.notes || '',
                                     lastVisitDate: incoming.lastVisitDate || prev.lastVisitDate || '',
                                     lastVisitNote: incoming.lastVisitNote || prev.lastVisitNote || '',
-                                    visitHistory: prev.visitHistory || []
+                                    visitHistory: prev.visitHistory || [],
+                                    _extraCols: incoming._extraCols || prev._extraCols
                                 });
                             } else {
                                 mergedMap.set(code, incoming);
@@ -634,8 +751,7 @@ class DataManager {
                         const finalClients = Array.from(mergedMap.values());
                         const localOnlyPreserved = Math.max(0, finalClients.length - clients.length);
 
-                        await this.db.clearStore('clients');
-                        await this.db.bulkPut('clients', finalClients);
+                        await this.db.replaceStore('clients', finalClients);
                         await this.migrateOrdersClientCode();
 
                         resolve({
@@ -661,6 +777,7 @@ class DataManager {
             if (input instanceof File) {
                 const reader = new FileReader();
                 reader.onload = (e) => processData(new Uint8Array(e.target.result));
+                reader.onerror = () => reject(reader.error || new Error("Error al leer el archivo Excel de clientes"));
                 reader.readAsArrayBuffer(input);
             } else if (input instanceof Uint8Array || input instanceof ArrayBuffer) {
                 processData(new Uint8Array(input));
@@ -768,19 +885,53 @@ class DataManager {
         return [headerRow, ...dataRows];
     }
 
-    async _safeFetchJson(url, options = {}) {
-        const response = await fetch(url, options);
-        const text = await response.text();
-        if (!text || text.trim() === '') {
-            throw new Error("El servidor devolvió una respuesta vacía.");
-        }
-        if (text.trim().startsWith('<') || text.includes('<!DOCTYPE') || text.includes('<html')) {
-            throw new Error("El servidor de Google Apps Script devolvió una página HTML en lugar de JSON. Verifica la URL configurada y los permisos del script.");
-        }
+    _appendAuthToken(url) {
         try {
-            return JSON.parse(text);
-        } catch (e) {
-            throw new Error("Respuesta no válida del servidor: " + text.slice(0, 100));
+            const token = (typeof localStorage !== 'undefined') ? (localStorage.getItem('apps_script_token') || '').trim() : '';
+            if (!token || !url) return url;
+            if (/[?&]token=/.test(url)) return url;
+            const sep = url.includes('?') ? '&' : '?';
+            return `${url}${sep}token=${encodeURIComponent(token)}`;
+        } catch (_) {
+            return url;
+        }
+    }
+
+    async _safeFetchJson(url, options = {}, timeoutMs = 15000) {
+        const finalUrl = this._appendAuthToken(url);
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        let timerId = null;
+        const fetchOptions = { ...options };
+
+        if (controller && !fetchOptions.signal) {
+            fetchOptions.signal = controller.signal;
+            timerId = setTimeout(() => controller.abort(), timeoutMs);
+        }
+
+        try {
+            const response = await fetch(finalUrl, fetchOptions);
+            if (!response.ok) {
+                throw new Error(`Error HTTP ${response.status} al conectar con el servidor.`);
+            }
+            const text = await response.text();
+            if (!text || text.trim() === '') {
+                throw new Error("El servidor devolvió una respuesta vacía.");
+            }
+            if (text.trim().startsWith('<') || text.includes('<!DOCTYPE') || text.includes('<html')) {
+                throw new Error("El servidor de Google Apps Script devolvió una página HTML en lugar de JSON. Verifica la URL configurada y los permisos del script.");
+            }
+            try {
+                return JSON.parse(text);
+            } catch (e) {
+                throw new Error("Respuesta no válida del servidor: " + text.slice(0, 100));
+            }
+        } catch (err) {
+            if (err && err.name === 'AbortError') {
+                throw new Error(`Tiempo de espera agotado (${Math.round(timeoutMs / 1000)}s) al conectar con Google Drive.`);
+            }
+            throw err;
+        } finally {
+            if (timerId) clearTimeout(timerId);
         }
     }
 
@@ -819,6 +970,14 @@ class DataManager {
                 r[11] = c.notes || "";
                 r[12] = c.lastVisitDate || "";
                 r[13] = c.lastVisitNote || "";
+                // Preservar columnas extra 14..20 si el cliente las tenía en el Excel original
+                if (Array.isArray(c._extraCols)) {
+                    for (let idx = 0; idx < 7; idx++) {
+                        if (c._extraCols[idx] !== undefined && c._extraCols[idx] !== null) {
+                            r[14 + idx] = c._extraCols[idx];
+                        }
+                    }
+                }
                 r[21] = c.lat !== undefined && c.lat !== null ? c.lat : "";
                 r[22] = c.lng !== undefined && c.lng !== null ? c.lng : "";
                 r[23] = c.phone2 || "";
@@ -874,6 +1033,7 @@ class DataManager {
             lastVisitDate: newClientData.lastVisitDate || "",
             lastVisitNote: newClientData.lastVisitNote || "",
             visitHistory: Array.isArray(newClientData.visitHistory) ? newClientData.visitHistory : [],
+            _extraCols: Array.isArray(newClientData._extraCols) ? newClientData._extraCols : undefined,
             lat: newClientData.lat,
             lng: newClientData.lng,
             pendingSync: true,
@@ -939,6 +1099,7 @@ class DataManager {
             lastVisitDate: updatedData.lastVisitDate !== undefined ? updatedData.lastVisitDate : (existingClient?.lastVisitDate || ""),
             lastVisitNote: updatedData.lastVisitNote !== undefined ? updatedData.lastVisitNote : (existingClient?.lastVisitNote || ""),
             visitHistory: Array.isArray(updatedData.visitHistory) ? updatedData.visitHistory : (existingClient?.visitHistory || []),
+            _extraCols: Array.isArray(updatedData._extraCols) ? updatedData._extraCols : existingClient?._extraCols,
             lat: updatedData.lat,
             lng: updatedData.lng,
             pendingSync: true,
@@ -946,12 +1107,13 @@ class DataManager {
             updatedAt: nowISO
         };
 
-        // 1. Guardar inmediatamente en la BD local (IndexedDB) y encolar
+        // 1. Guardar inmediatamente en la BD local (IndexedDB): put primero para no perder datos si cambia el código
         try {
-            if (String(originalCode).trim() !== clientRecord.code) {
-                await this.db.delete('clients', originalCode);
-            }
+            const origCodeStr = String(originalCode || '').trim();
             await this.db.put('clients', clientRecord);
+            if (origCodeStr && origCodeStr !== clientRecord.code) {
+                await this.db.delete('clients', origCodeStr);
+            }
             await this.enqueueClientSyncOp({ type: 'upsert', originalCode, data: clientRecord });
         } catch (localErr) {
             console.error("Error actualizando cliente localmente:", localErr);
@@ -1119,10 +1281,26 @@ class DataManager {
     }
 
     async deleteClientFromDrive(url, filename, clientCode) {
-        // 1. Eliminar localmente en BD primero y registrar borrado en la cola
+        // 1. Eliminar localmente en BD primero, limpiar sus notas de visita y registrar borrado en la cola
         try {
-            await this.db.delete('clients', clientCode);
-            await this.enqueueClientSyncOp({ type: 'delete', code: clientCode });
+            const targetCodeStr = String(clientCode || '').trim();
+            const existingClient = await this.getClientByCode(targetCodeStr);
+            await this.db.delete('clients', targetCodeStr);
+            await this.enqueueClientSyncOp({ type: 'delete', code: targetCodeStr });
+
+            const visitNotes = await this.getVisitNotes();
+            if (visitNotes.length > 0) {
+                const targetNameNorm = normalizeTextKey(existingClient?.name || '');
+                const filteredNotes = visitNotes.filter(n => {
+                    const nCode = String(n.clientCode || '').trim();
+                    if (nCode && targetCodeStr) return nCode !== targetCodeStr;
+                    if (targetNameNorm) return normalizeTextKey(n.clientName || '') !== targetNameNorm;
+                    return true;
+                });
+                if (filteredNotes.length !== visitNotes.length) {
+                    await this.saveVisitNotesList(filteredNotes);
+                }
+            }
         } catch (localErr) {
             console.error("Error eliminando cliente localmente:", localErr);
             return { success: false, message: "No se pudo eliminar en el dispositivo: " + localErr.message };
@@ -1309,15 +1487,19 @@ class DataManager {
             .slice(0, 20)
             .map((item, index) => ({ ...item, rank: index + 1 }));
 
-        // Objetivos (Dinamizados para el mes seleccionado)
-        const goals = await this.getDetailedGoals();
+        // Objetivos (Dinamizados para el mes y año seleccionados)
+        const goals = await this.getDetailedGoals(currentYear);
         const monthIdx = currentMonth;
 
-        let targetAmount = goals.data3[monthIdx];
-        if (totalVentasMes >= goals.data4[monthIdx]) {
-            targetAmount = goals.data5[monthIdx];
-        } else if (totalVentasMes >= goals.data3[monthIdx]) {
-            targetAmount = goals.data4[monthIdx];
+        const p3 = (goals.data3 && goals.data3[monthIdx]) || 0;
+        const p4 = (goals.data4 && goals.data4[monthIdx]) || 0;
+        const p5 = (goals.data5 && goals.data5[monthIdx]) || 0;
+
+        let targetAmount = p3;
+        if (p4 > 0 && totalVentasMes >= p4) {
+            targetAmount = p5 > 0 ? p5 : p4;
+        } else if (p3 > 0 && totalVentasMes >= p3) {
+            targetAmount = p4 > 0 ? p4 : p3;
         }
 
         // 12-Month Trend Logic (Relativa al mes seleccionado)
@@ -1353,11 +1535,11 @@ class DataManager {
                 total: totalVentasMes,
                 totalAnterior: totalVentasMesAnteriorAnio,
                 objetivo: targetAmount,
-                porcentaje: ((totalVentasMes / targetAmount) * 100).toFixed(1),
+                porcentaje: targetAmount > 0 ? ((totalVentasMes / targetAmount) * 100).toFixed(1) : '0.0',
                 thresholds: {
-                    p3: goals.data3[monthIdx],
-                    p4: goals.data4[monthIdx],
-                    p5: goals.data5[monthIdx]
+                    p3,
+                    p4,
+                    p5
                 }
             },
             stats: {
@@ -1379,11 +1561,11 @@ class DataManager {
         const orders = await this.getOrders();
         const clients = await this.getClients();
         const lookup = this.buildClientLookup(clients);
+        const targetYearNum = parseInt(year, 10);
 
         // 1. Filter orders for specified year
         const yearlyOrders = orders.filter(o => {
-            const d = new Date(o.dateISO || o.date);
-            return d.getFullYear() === year;
+            return getYearFromDate(o.dateISO || o.date) === targetYearNum;
         });
 
         // 2. Aggregate sales and order count by client
@@ -1473,8 +1655,8 @@ class DataManager {
         // Calcular suma de pedidos del mes objetivo
         const orders = await this.getOrders();
         const totalAmount = orders.reduce((sum, o) => {
-            const oDate = new Date(o.dateISO || o.date);
-            if (oDate.getFullYear() === targetYear && oDate.getMonth() === targetMonth) {
+            const dateStr = o.dateISO || o.date;
+            if (getYearFromDate(dateStr) === targetYear && getMonthFromDate(dateStr) === targetMonth) {
                 return sum + (parseFloat(o.amount) || 0);
             }
             return sum;
@@ -1564,115 +1746,181 @@ class DataManager {
 
         console.log("Restoring backup...", data);
 
-        if (!data) throw new Error("No data received");
+        if (!data || typeof data !== 'object') throw new Error("No data received");
 
         // Soporte para datos envueltos (Payload de Drive)
-        if (!data.orders && !data.clients && data.data) {
+        if (!data.orders && !data.clients && data.data && typeof data.data === 'object') {
             console.log("Detectado backup envuelto en propiedad 'data', desempaquetando...");
             data = data.data;
         }
 
-        // 1. Clear and Restore Clients
-        if (data.clients && Array.isArray(data.clients) && data.clients.length > 0) {
-            await this.db.clearStore('clients');
-            await this.db.bulkPut('clients', data.clients);
+        const hasKnownPayload = Array.isArray(data.clients) || Array.isArray(data.orders) ||
+            Array.isArray(data.departments) || data.config || data.sales_history ||
+            data.invoice_history || data.quarterly_goals || data.quarterly_goals_v2 || data.goals_history;
+
+        if (!hasKnownPayload) {
+            throw new Error("Formato de copia de seguridad no válido o vacío.");
         }
 
-        // 2. Clear and Restore Orders
-        if (data.orders && Array.isArray(data.orders) && data.orders.length > 0) {
-            await this.db.clearStore('orders');
-            await this.db.bulkPut('orders', data.orders);
-        }
+        // Preparar y validar payloads en memoria ANTES de tocar IndexedDB
+        const clientsToRestore = (Array.isArray(data.clients) && data.clients.length > 0) ? data.clients : null;
+        const ordersToRestore = (Array.isArray(data.orders) && data.orders.length > 0) ? data.orders : null;
+        const departmentsToRestore = (Array.isArray(data.departments) && data.departments.length > 0) ? data.departments : null;
 
-        // 3. Clear and Restore Departments
-        if (data.departments && Array.isArray(data.departments) && data.departments.length > 0) {
-            await this.db.clearStore('departments');
-            await this.db.bulkPut('departments', data.departments);
-        }
+        const configMap = new Map();
+        const isModernConfigArray = Array.isArray(data.config);
 
-        // 4. Restaurar Configuración (Objetivos, Históricos, Ajustes, Preferencias WhatsApp/Mail)
-        if (data.config) {
-            if (Array.isArray(data.config)) {
-                for (const item of data.config) {
-                    if (item && item.key) {
-                        await this.db.put('config', item);
-                        if (item.key === 'comm_prefs') {
-                            this._applyCommPrefsRecord(item);
-                        }
-                    }
+        if (!isModernConfigArray) {
+            // Para backups antiguos (sin array config), conservar solo claves no transitorias previas
+            const existingConfig = await this.db.getAll('config');
+            existingConfig.forEach(item => {
+                if (!item || !item.key) return;
+                if (item.key === 'pending_client_ops' || item.key === 'visit_notes' ||
+                    item.key === 'goals_2027_leak_repaired_v1' || item.key.startsWith('autofill_done_')) {
+                    return;
                 }
-            } else if (data.config.goals) {
-                await this.db.put('config', { key: 'goals', ...data.config.goals });
+                configMap.set(item.key, item);
+            });
+            if (data.config && data.config.goals) {
+                configMap.set('goals', { key: 'goals', ...data.config.goals });
             }
+        } else {
+            data.config.forEach(item => {
+                if (item && item.key) {
+                    // Evitar restaurar cola de sincronización pendiente antigua si estuviera en el backup
+                    if (item.key === 'pending_client_ops') return;
+                    configMap.set(item.key, item);
+                }
+            });
         }
 
-        if (data.comm_prefs) {
-            await this.db.put('config', { key: 'comm_prefs', ...data.comm_prefs });
-            this._applyCommPrefsRecord(data.comm_prefs);
+        if (data.comm_prefs && typeof data.comm_prefs === 'object') {
+            configMap.set('comm_prefs', { key: 'comm_prefs', ...data.comm_prefs });
         }
 
         // Compatibilidad con backups antiguos (claves fuera de config)
-        if (data.sales_history) await this.db.put('config', { key: 'sales_history', data: data.sales_history });
-        if (data.invoice_history) await this.db.put('config', { key: 'invoice_history', data: data.invoice_history });
-        if (data.quarterly_goals) await this.db.put('config', { key: 'quarterly_goals', data: data.quarterly_goals });
+        if (data.sales_history) configMap.set('sales_history', { key: 'sales_history', data: data.sales_history });
+        if (data.invoice_history) configMap.set('invoice_history', { key: 'invoice_history', data: data.invoice_history });
+        if (data.quarterly_goals) configMap.set('quarterly_goals', { key: 'quarterly_goals', data: data.quarterly_goals });
+        if (data.quarterly_goals_v2) configMap.set('quarterly_goals_v2', { key: 'quarterly_goals_v2', data: data.quarterly_goals_v2 });
+        if (data.goals_history) configMap.set('goals_history', { key: 'goals_history', data: data.goals_history });
+
+        // Escritura atómica por store tras validación completa
+        if (clientsToRestore) {
+            await this.db.replaceStore('clients', clientsToRestore);
+        }
+        if (ordersToRestore) {
+            await this.db.replaceStore('orders', ordersToRestore);
+        }
+        if (departmentsToRestore) {
+            await this.db.replaceStore('departments', departmentsToRestore);
+        }
+        await this.db.replaceStore('config', Array.from(configMap.values()));
+
+        const restoredCommPrefs = configMap.get('comm_prefs');
+        if (restoredCommPrefs) {
+            this._applyCommPrefsRecord(restoredCommPrefs);
+        }
 
         await this.migrateOrdersClientCode();
 
         return { success: true };
     }
-    // --- EXCEL BACKUP (LOCAL) ---
+    // --- EXCEL BACKUP (LOCAL Y DRIVE) ---
+    _normalizeExcelDate(dateVal) {
+        if (dateVal === null || dateVal === undefined || dateVal === '') return '';
+        if (typeof dateVal === 'number' && Number.isFinite(dateVal)) {
+            if (typeof XLSX !== 'undefined' && XLSX.SSF && typeof XLSX.SSF.parse_date_code === 'function') {
+                const parsed = XLSX.SSF.parse_date_code(dateVal);
+                if (parsed && parsed.y && parsed.m && parsed.d) {
+                    return `${parsed.y}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
+                }
+            }
+            const utcMs = Math.round((dateVal - 25569) * 86400 * 1000);
+            const d = new Date(utcMs);
+            if (!Number.isNaN(d.getTime())) {
+                return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+            }
+            return String(dateVal);
+        }
+        if (dateVal instanceof Date && !Number.isNaN(dateVal.getTime())) {
+            return this._getLocalDateISO(dateVal);
+        }
+        let normalizedDate = String(dateVal).trim();
+        if (normalizedDate.includes('/') && !normalizedDate.includes('-')) {
+            const parts = normalizedDate.split('/');
+            if (parts.length === 3) {
+                const [day, month, year] = parts;
+                normalizedDate = `${year.slice(0, 4)}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+            }
+        }
+        if (normalizedDate.includes('T')) {
+            normalizedDate = normalizedDate.split('T')[0];
+        }
+        return normalizedDate;
+    }
+
+    async _buildExcelBackupWorkbook() {
+        const wb = XLSX.utils.book_new();
+
+        // 1. Clients Sheet
+        const clients = await this.getClients();
+        if (clients && clients.length > 0) {
+            const wsClients = XLSX.utils.json_to_sheet(clients);
+            XLSX.utils.book_append_sheet(wb, wsClients, "Clientes");
+        }
+
+        // 2. Orders Sheet
+        const orders = await this.getOrders();
+        if (orders && orders.length > 0) {
+            const wsOrders = XLSX.utils.json_to_sheet(orders);
+            XLSX.utils.book_append_sheet(wb, wsOrders, "Pedidos");
+        }
+
+        // 2.1 Departments Sheet
+        const departments = await this.getDepartamentos();
+        if (departments && departments.length > 0) {
+            const wsDepts = XLSX.utils.json_to_sheet(departments);
+            XLSX.utils.book_append_sheet(wb, wsDepts, "Departamentos");
+        }
+
+        // 2.2 Visit Notes & Alerts Sheet
+        const visitNotes = await this.getVisitNotes();
+        if (visitNotes && visitNotes.length > 0) {
+            const wsVisitNotes = XLSX.utils.json_to_sheet(visitNotes);
+            XLSX.utils.book_append_sheet(wb, wsVisitNotes, "NotasVisita");
+        }
+
+        // 3. Goal & History (Config) + Preferencias WhatsApp/Mail
+        const [goals, salesHistory, invoiceHistory, goalsHistory, quarterlyGoalsV2] = await Promise.all([
+            this.db.get('config', 'goals'),
+            this.db.get('config', 'sales_history'),
+            this.db.get('config', 'invoice_history'),
+            this.db.get('config', 'goals_history'),
+            this.db.get('config', 'quarterly_goals_v2')
+        ]);
+        const commPrefs = this._getCommPrefsRecord();
+        await this.db.put('config', commPrefs);
+
+        const configData = [
+            { key: 'goals', value: JSON.stringify(goals || {}) },
+            { key: 'sales_history', value: JSON.stringify(salesHistory || {}) },
+            { key: 'invoice_history', value: JSON.stringify(invoiceHistory || {}) },
+            { key: 'goals_history', value: JSON.stringify(goalsHistory || {}) },
+            { key: 'quarterly_goals_v2', value: JSON.stringify(quarterlyGoalsV2 || {}) },
+            { key: 'comm_prefs', value: JSON.stringify(commPrefs) }
+        ];
+        const wsConfig = XLSX.utils.json_to_sheet(configData);
+        XLSX.utils.book_append_sheet(wb, wsConfig, "Config");
+
+        return wb;
+    }
+
     async exportBackupToExcel() {
         try {
-            const wb = XLSX.utils.book_new();
-
-            // 1. Clients Sheet
-            const clients = await this.getClients();
-            if (clients && clients.length > 0) {
-                const wsClients = XLSX.utils.json_to_sheet(clients);
-                XLSX.utils.book_append_sheet(wb, wsClients, "Clientes");
-            }
-
-            // 2. Orders Sheet
-            const orders = await this.getOrders();
-            if (orders && orders.length > 0) {
-                const wsOrders = XLSX.utils.json_to_sheet(orders);
-                XLSX.utils.book_append_sheet(wb, wsOrders, "Pedidos");
-            }
-
-            // 2.1 Departments Sheet
-            const departments = await this.getDepartamentos();
-            if (departments && departments.length > 0) {
-                const wsDepts = XLSX.utils.json_to_sheet(departments);
-                XLSX.utils.book_append_sheet(wb, wsDepts, "Departamentos");
-            }
-
-            // 2.2 Visit Notes & Alerts Sheet
-            const visitNotes = await this.getVisitNotes();
-            if (visitNotes && visitNotes.length > 0) {
-                const wsVisitNotes = XLSX.utils.json_to_sheet(visitNotes);
-                XLSX.utils.book_append_sheet(wb, wsVisitNotes, "NotasVisita");
-            }
-
-            // 3. Goal & History (Config) + Preferencias WhatsApp/Mail
-            const goals = await this.db.get('config', 'goals');
-            const salesHistory = await this.db.get('config', 'sales_history');
-            const invoiceHistory = await this.db.get('config', 'invoice_history');
-            const commPrefs = this._getCommPrefsRecord();
-            await this.db.put('config', commPrefs);
-
-            const configData = [
-                { key: 'goals', value: JSON.stringify(goals || {}) },
-                { key: 'sales_history', value: JSON.stringify(salesHistory || {}) },
-                { key: 'invoice_history', value: JSON.stringify(invoiceHistory || {}) },
-                { key: 'comm_prefs', value: JSON.stringify(commPrefs) }
-            ];
-            const wsConfig = XLSX.utils.json_to_sheet(configData);
-            XLSX.utils.book_append_sheet(wb, wsConfig, "Config");
-
-            // Save File
+            const wb = await this._buildExcelBackupWorkbook();
             XLSX.writeFile(wb, `Backup_Ventas_${new Date().toISOString().slice(0, 10)}.xlsx`);
             return { success: true };
-
         } catch (error) {
             console.error("Export Error", error);
             return { success: false, message: error.message };
@@ -1682,47 +1930,7 @@ class DataManager {
     async exportBackupToExcelDrive(url) {
         try {
             if (!url) throw new Error("URL de Google Drive no configurada.");
-            const wb = XLSX.utils.book_new();
-
-            const clients = await this.getClients();
-            if (clients && clients.length > 0) {
-                const wsClients = XLSX.utils.json_to_sheet(clients);
-                XLSX.utils.book_append_sheet(wb, wsClients, "Clientes");
-            }
-
-            const orders = await this.getOrders();
-            if (orders && orders.length > 0) {
-                const wsOrders = XLSX.utils.json_to_sheet(orders);
-                XLSX.utils.book_append_sheet(wb, wsOrders, "Pedidos");
-            }
-
-            const departments = await this.getDepartamentos();
-            if (departments && departments.length > 0) {
-                const wsDepts = XLSX.utils.json_to_sheet(departments);
-                XLSX.utils.book_append_sheet(wb, wsDepts, "Departamentos");
-            }
-
-            const visitNotes = await this.getVisitNotes();
-            if (visitNotes && visitNotes.length > 0) {
-                const wsVisitNotes = XLSX.utils.json_to_sheet(visitNotes);
-                XLSX.utils.book_append_sheet(wb, wsVisitNotes, "NotasVisita");
-            }
-
-            const goals = await this.db.get('config', 'goals');
-            const salesHistory = await this.db.get('config', 'sales_history');
-            const invoiceHistory = await this.db.get('config', 'invoice_history');
-            const commPrefs = this._getCommPrefsRecord();
-            await this.db.put('config', commPrefs);
-
-            const configData = [
-                { key: 'goals', value: JSON.stringify(goals || {}) },
-                { key: 'sales_history', value: JSON.stringify(salesHistory || {}) },
-                { key: 'invoice_history', value: JSON.stringify(invoiceHistory || {}) },
-                { key: 'comm_prefs', value: JSON.stringify(commPrefs) }
-            ];
-            const wsConfig = XLSX.utils.json_to_sheet(configData);
-            XLSX.utils.book_append_sheet(wb, wsConfig, "Config");
-
+            const wb = await this._buildExcelBackupWorkbook();
             const wbOut = XLSX.write(wb, { bookType: 'xlsx', type: 'base64' });
             const filename = `Backup_Ventas_${new Date().toISOString().slice(0, 10)}.xlsx`;
 
@@ -1736,7 +1944,6 @@ class DataManager {
             } else {
                 throw new Error(uploadJson.message || "Error al guardar el archivo Excel en Drive");
             }
-
         } catch (error) {
             console.error("Export Excel to Drive Error", error);
             return { success: false, message: error.message };
@@ -1744,36 +1951,42 @@ class DataManager {
     }
 
     async importBackupFromExcel(file) {
-        return new Promise((resolve, reject) => {
+        return new Promise((resolve) => {
             const reader = new FileReader();
+            reader.onerror = () => {
+                resolve({ success: false, message: (reader.error && reader.error.message) || "Error al leer el archivo Excel seleccionado." });
+            };
             reader.onload = async (e) => {
                 try {
                     const data = new Uint8Array(e.target.result);
                     const wb = XLSX.read(data, { type: 'array' });
 
-                    // 1. Restore Clients
+                    // 1. Parsear y validar TODAS las hojas en memoria ANTES de tocar IndexedDB
+                    let parsedClients = null;
                     if (wb.SheetNames.includes("Clientes")) {
                         const ws = wb.Sheets["Clientes"];
                         const clients = XLSX.utils.sheet_to_json(ws);
-                        if (clients.length > 0) {
-                            await this.db.clearStore('clients');
-                            await this.db.bulkPut('clients', clients);
-                        await this.migrateOrdersClientCode();
+                        if (Array.isArray(clients) && clients.length > 0) {
+                            parsedClients = clients.filter(c => c && c.code !== undefined && String(c.code).trim() !== '').map(c => ({
+                                ...c,
+                                code: String(c.code).trim()
+                            }));
                         }
                     }
 
-                    // 2. Restore Orders
+                    let parsedOrders = null;
                     if (wb.SheetNames.includes("Pedidos")) {
                         const ws = wb.Sheets["Pedidos"];
                         const rawOrders = XLSX.utils.sheet_to_json(ws);
-                        if (rawOrders.length > 0) {
-                            const normalizedOrders = rawOrders.map(o => {
-                                const displayId = o["Nº Pedido"] !== undefined ? parseInt(o["Nº Pedido"], 10) : (o["displayId"] !== undefined ? parseInt(o["displayId"], 10) : parseInt(String(o.id || "").split('-').pop(), 10) || 0);
-                                const dateVal = o["Fecha"] || o["dateISO"] || o["date"];
+                        if (Array.isArray(rawOrders) && rawOrders.length > 0) {
+                            parsedOrders = rawOrders.map(o => {
+                                const rawNum = o["Nº Pedido"] !== undefined ? o["Nº Pedido"] : (o["displayId"] !== undefined ? o["displayId"] : String(o.id || "").split('-').pop());
+                                const displayId = parseInt(rawNum, 10) || 0;
+                                const dateVal = o["Fecha"] !== undefined ? o["Fecha"] : (o["dateISO"] !== undefined ? o["dateISO"] : o["date"]);
                                 const shopVal = o["Cliente"] || o["shop"] || "";
                                 const amountVal = parseFloat(o["Importe"] !== undefined ? o["Importe"] : o["amount"]) || 0;
                                 const commentsVal = o["Comentarios"] || o["comments"] || "";
-                                
+
                                 let isNewClient = false;
                                 if (o["Nuevo Cliente?"] !== undefined) {
                                     isNewClient = o["Nuevo Cliente?"] === "SI" || o["Nuevo Cliente?"] === true;
@@ -1781,15 +1994,7 @@ class DataManager {
                                     isNewClient = o["persistedIsNewClient"] === true || o["persistedIsNewClient"] === "true";
                                 }
 
-                                let normalizedDate = dateVal;
-                                if (normalizedDate && normalizedDate.includes('/') && !normalizedDate.includes('-')) {
-                                    const [day, month, year] = normalizedDate.split('/');
-                                    normalizedDate = `${year}-${month}-${day}`;
-                                }
-                                if (normalizedDate && normalizedDate.includes('T')) {
-                                    normalizedDate = normalizedDate.split('T')[0];
-                                }
-
+                                const normalizedDate = this._normalizeExcelDate(dateVal);
                                 const yearVal = getYearFromDate(normalizedDate) || new Date().getFullYear();
                                 const compositeId = `${yearVal}-${displayId}`;
                                 const clientCodeVal = o["Código Cliente"] || o["clientCode"] || null;
@@ -1810,62 +2015,91 @@ class DataManager {
                                     persistedIsNewClient: isNewClient
                                 };
                             });
-                            await this.db.clearStore('orders');
-                            await this.db.bulkPut('orders', normalizedOrders);
-                            await this.migrateOrdersClientCode();
                         }
                     }
 
-                    // 2.1 Restore Departments
+                    let parsedDepartments = null;
                     if (wb.SheetNames.includes("Departamentos")) {
                         const ws = wb.Sheets["Departamentos"];
                         const departments = XLSX.utils.sheet_to_json(ws);
-                        if (departments.length > 0) {
-                            await this.db.clearStore('departments');
-                            await this.db.bulkPut('departments', departments);
+                        if (Array.isArray(departments) && departments.length > 0) {
+                            parsedDepartments = departments;
                         }
                     }
 
-                    // 2.2 Import Visit Notes
+                    let parsedNotes = null;
                     if (wb.SheetNames.includes("NotasVisita")) {
                         const ws = wb.Sheets["NotasVisita"];
                         const importedNotes = XLSX.utils.sheet_to_json(ws);
                         if (Array.isArray(importedNotes) && importedNotes.length > 0) {
-                            const normalized = importedNotes.map(n => ({
+                            parsedNotes = importedNotes.map(n => ({
                                 ...n,
+                                date: this._normalizeExcelDate(n.date),
+                                alertDate: this._normalizeExcelDate(n.alertDate),
                                 done: n.done === true || n.done === 'true' || n.done === 1
                             }));
-                            await this.saveVisitNotesList(normalized);
                         }
                     }
 
-                    // 3. Restore Config
+                    const parsedConfigRecords = [];
+                    let parsedCommPrefs = null;
                     if (wb.SheetNames.includes("Config")) {
                         const ws = wb.Sheets["Config"];
                         const configRows = XLSX.utils.sheet_to_json(ws);
-
                         for (const row of configRows) {
                             if (row.key && row.value) {
                                 try {
                                     const parsedVal = JSON.parse(row.value);
-                                    // Special handling for keys that need 'key' property wrapper in DB if stored that way
-                                    // In init(), we do: db.put('config', { key: 'goals', ...goalsData })
-                                    // Here parsedVal is likely { key: 'goals', data3: ... } if we stringified the whole object.
-                                    // Let's check if parsedVal has the key property or if we need to add it.
-
-                                    if (row.key === 'goals' || row.key === 'sales_history' || row.key === 'invoice_history') {
-                                        await this.db.put('config', parsedVal);
+                                    if (['goals', 'sales_history', 'invoice_history', 'goals_history', 'quarterly_goals_v2'].includes(row.key)) {
+                                        if (parsedVal && typeof parsedVal === 'object' && Object.keys(parsedVal).length > 0) {
+                                            parsedConfigRecords.push(parsedVal.key ? parsedVal : { key: row.key, data: parsedVal });
+                                        }
                                     } else if (row.key === 'comm_prefs') {
-                                        const commRecord = { key: 'comm_prefs', ...parsedVal };
-                                        await this.db.put('config', commRecord);
-                                        this._applyCommPrefsRecord(commRecord);
+                                        parsedCommPrefs = { key: 'comm_prefs', ...parsedVal };
+                                        parsedConfigRecords.push(parsedCommPrefs);
                                     }
-
                                 } catch (err) {
                                     console.warn("Error parsing config", row.key, err);
                                 }
                             }
                         }
+                    }
+
+                    const hasAnyValidData = Boolean(
+                        (parsedClients && parsedClients.length > 0) ||
+                        (parsedOrders && parsedOrders.length > 0) ||
+                        (parsedDepartments && parsedDepartments.length > 0) ||
+                        (parsedNotes && parsedNotes.length > 0) ||
+                        parsedConfigRecords.length > 0
+                    );
+
+                    if (!hasAnyValidData) {
+                        resolve({ success: false, message: "El archivo Excel no contiene hojas válidas de copia de seguridad." });
+                        return;
+                    }
+
+                    // 2. Aplicar cambios en IndexedDB de forma atómica por tabla
+                    if (parsedClients && parsedClients.length > 0) {
+                        await this.db.replaceStore('clients', parsedClients);
+                    }
+                    if (parsedOrders && parsedOrders.length > 0) {
+                        await this.db.replaceStore('orders', parsedOrders);
+                    }
+                    if (parsedDepartments && parsedDepartments.length > 0) {
+                        await this.db.replaceStore('departments', parsedDepartments);
+                    }
+                    if (parsedNotes && parsedNotes.length > 0) {
+                        await this.saveVisitNotesList(parsedNotes);
+                    }
+                    for (const cfgRecord of parsedConfigRecords) {
+                        await this.db.put('config', cfgRecord);
+                    }
+                    if (parsedCommPrefs) {
+                        this._applyCommPrefsRecord(parsedCommPrefs);
+                    }
+
+                    if ((parsedClients && parsedClients.length > 0) || (parsedOrders && parsedOrders.length > 0)) {
+                        await this.migrateOrdersClientCode();
                     }
 
                     resolve({ success: true });
@@ -1944,8 +2178,9 @@ class DataManager {
             });
 
             const resumenData = Object.values(statsByProv);
-            // Añadir fila de totales generales
-            resumenData.push({ Provincia: "TOTAL GENERAL", "Ventas Totales": totalVentasYear, "Nº Pedidos": currentYearOrders.length, "Ticket Medio": totalVentasYear / currentYearOrders.length });
+            // Añadir fila de totales generales (protegiendo división por cero si no hay pedidos)
+            const avgOrderTicket = currentYearOrders.length > 0 ? (totalVentasYear / currentYearOrders.length) : 0;
+            resumenData.push({ Provincia: "TOTAL GENERAL", "Ventas Totales": totalVentasYear, "Nº Pedidos": currentYearOrders.length, "Ticket Medio": avgOrderTicket });
 
             // Clientes nuevos en el año
             const newClientsCount = currentYearOrders.filter(o => o.persistedIsNewClient || o["Nuevo Cliente?"] === "SI").length;
@@ -2006,13 +2241,12 @@ class DataManager {
             if (!scriptUrl) throw new Error("URL de Google Drive no configurada.");
 
             const uploadUrl = `${scriptUrl}?action=save&filename=${encodeURIComponent(filename)}`;
-            const response = await fetch(uploadUrl, {
+            const json = await this._safeFetchJson(uploadUrl, {
                 method: 'POST',
                 body: wbOut
             });
 
-            const json = await response.json();
-            if (json.status === 'success') {
+            if (json.status === 'success' || json.success) {
                 console.log(`Resumen ${year} guardado con éxito en Drive.`);
                 return { success: true, filename };
             } else {

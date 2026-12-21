@@ -11,11 +11,100 @@ if (!_savedScriptUrl || _savedScriptUrl.includes('/edit') || !_savedScriptUrl.st
 const GOOGLE_SCRIPT_URL = localStorage.getItem('apps_script_url') || DEFAULT_SCRIPT_URL;
 const APPS_SCRIPT_URL = GOOGLE_SCRIPT_URL; // Alias para compatibilidad
 
+// --- HELPERS GLOBALES DE SEGURIDAD Y PARSEO NUMÉRICO ---
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function parseLocaleNumber(val) {
+    if (typeof val === 'number') {
+        return Number.isFinite(val) ? val : NaN;
+    }
+    let s = String(val ?? '').trim().replace(/[\s€]/g, '');
+    if (!s) return NaN;
+
+    const hasDot = s.includes('.');
+    const hasComma = s.includes(',');
+
+    if (hasDot && hasComma) {
+        if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+            s = s.replace(/\./g, '').replace(',', '.');
+        } else {
+            s = s.replace(/,/g, '');
+        }
+    } else if (hasComma) {
+        const commaCount = (s.match(/,/g) || []).length;
+        s = commaCount > 1 ? s.replace(/,/g, '') : s.replace(',', '.');
+    } else if (hasDot) {
+        const parts = s.split('.');
+        if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3 && parts[0].replace('-', '').length >= 1)) {
+            s = parts.join('');
+        }
+    }
+
+    const num = parseFloat(s);
+    return Number.isFinite(num) ? num : NaN;
+}
+
+function parseIntegerEuro(val) {
+    if (typeof val === 'number') {
+        return Number.isFinite(val) ? Math.round(val) : NaN;
+    }
+    let s = String(val ?? '').trim().replace(/[\s€]/g, '');
+    if (!s) return NaN;
+    if (s.includes(',')) {
+        s = s.replace(/\./g, '').replace(',', '.');
+    } else {
+        s = s.replace(/\./g, '');
+    }
+    const num = parseFloat(s);
+    return Number.isFinite(num) ? Math.round(num) : NaN;
+}
+
+window.escapeHtml = escapeHtml;
+window.parseLocaleNumber = parseLocaleNumber;
+window.parseIntegerEuro = parseIntegerEuro;
+window._pendingClientOpsCount = window._pendingClientOpsCount || 0;
+
+window.refreshHeaderPendingBadge = async function() {
+    try {
+        if (typeof dataManager === 'undefined' || !dataManager || !dataManager.db || typeof dataManager.getPendingClientOps !== 'function') {
+            return;
+        }
+        const ops = await dataManager.getPendingClientOps();
+        const count = Array.isArray(ops) ? ops.length : 0;
+        window._pendingClientOpsCount = count;
+        const badge = document.getElementById('headerPendingSyncBadge');
+        if (badge) {
+            badge.style.display = count > 0 ? 'inline-flex' : 'none';
+            const numEl = badge.querySelector('.header-pending-count');
+            if (numEl) numEl.textContent = String(count);
+        }
+    } catch (e) {
+        // Silencioso si DB aún no está lista
+    }
+};
+
 // --- HELPER PARA ENCABEZADO COMÚN ---
 function getCommonHeaderHtml(title, options = {}) {
     const showBack = options.showBack || false;
     const backFn = options.backFn || 'renderDash()';
     const extraAction = options.extraAction || '';
+    const pendingCount = window._pendingClientOpsCount || 0;
+
+    if (typeof setTimeout === 'function') {
+        setTimeout(() => {
+            if (typeof window.refreshHeaderPendingBadge === 'function') {
+                window.refreshHeaderPendingBadge();
+            }
+        }, 0);
+    }
+
     return `
         <header class="header">
             <div class="header-container flex justify-between items-center w-full" style="width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 0 1.25rem;">
@@ -25,9 +114,16 @@ function getCommonHeaderHtml(title, options = {}) {
                             <span class="material-icons-round">arrow_back</span>
                         </button>
                     ` : ''}
-                    <h1 class="header-title">${title}</h1>
+                    <h1 class="header-title">${escapeHtml(title)}</h1>
                 </div>
                 <div class="flex items-center gap-3" style="flex-shrink: 0;">
+                    <button type="button" id="headerPendingSyncBadge"
+                            onclick="if(typeof renderClientes==='function') renderClientes();"
+                            title="Cambios de clientes pendientes de subir a Drive"
+                            style="display: ${pendingCount > 0 ? 'inline-flex' : 'none'}; align-items: center; gap: 4px; background: rgba(245, 158, 11, 0.24); border: 1px solid rgba(254, 243, 199, 0.65); color: #fef3c7; border-radius: 999px; padding: 3px 8px; font-size: 11px; font-weight: 800; cursor: pointer; min-height: 28px;">
+                        <span class="material-icons-round" style="font-size: 14px;">cloud_off</span>
+                        <span class="header-pending-count">${pendingCount}</span>
+                    </button>
                     ${extraAction}
                     <button class="icon-btn text-white" onclick="openNavMenu()">
                         <span class="material-icons-round" style="font-size: 32px;">menu</span>
@@ -196,11 +292,19 @@ function clearSearchField(inputId, btnId, callback = null) {
     if (input) {
         input.value = '';
         if (btn) btn.style.display = 'none';
-        if (callback) callback();
-        else if (typeof window.filterPedidos === 'function' && inputId === 'searchPedidosInput') window.filterPedidos();
-        else if (typeof window.filterClients === 'function' && inputId === 'clientSearchInput') window.filterClients('');
-        else if (typeof window.filterAlerts === 'function' && inputId === 'alertSearchInput') window.filterAlerts();
-        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if (typeof callback === 'function') {
+            callback();
+        } else if (typeof input.oninput === 'function') {
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        } else if (typeof window.filterPedidos === 'function' && inputId === 'searchPedidosInput') {
+            window.filterPedidos();
+        } else if (typeof window.filterClients === 'function' && inputId === 'clientSearchInput') {
+            window.filterClients('');
+        } else if (typeof window.filterAlerts === 'function' && inputId === 'alertSearchInput') {
+            window.filterAlerts();
+        } else {
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
         input.focus();
     }
 }
@@ -210,13 +314,13 @@ window.clearSearchField = clearSearchField;
 
 /**
  * Formatea un importe numérico con separador de miles y símbolo de euro.
- * @param {number} amount - El importe a formatear.
+ * @param {number|string} amount - El importe a formatear.
  * @param {number} decimals - Número de decimales (por defecto 0).
  * @returns {string} El importe formateado.
  */
 function formatCurrency(amount, decimals = 0) {
-    let num = typeof amount === 'number' ? amount : parseFloat(String(amount).replace(/\./g, '').replace(',', '.'));
-    if (isNaN(num)) return '0 €';
+    let num = typeof amount === 'number' ? amount : parseLocaleNumber(amount);
+    if (!Number.isFinite(num)) return '0 €';
     
     // Formateo manual para asegurar puntos de miles (Estilo España)
     let fixedNum = num.toFixed(decimals);
@@ -239,9 +343,8 @@ function formatCurrency(amount, decimals = 0) {
 function formatNumericInput(el) {
     const val = el.value;
     if (!val) return;
-    const cleanVal = val.replace(/\./g, '').replace(',', '.');
-    const num = parseFloat(cleanVal) || 0;
-    el.value = formatCurrency(num).replace(' €', '');
+    const num = parseIntegerEuro(val);
+    el.value = formatCurrency(Number.isNaN(num) ? 0 : num, 0).replace(' €', '');
 }
 
 window.formatCurrency = formatCurrency;
@@ -567,6 +670,8 @@ window.scrollToManualSection = scrollToManualSection;
 // --- 🎙️ DICTADO POR VOZ A TEXTO (ES-ES) ---
 window._activeSpeechRecognition = null;
 window._activeSpeechBtn = null;
+window._activeSpeechSessionId = 0;
+window._activeSpeechRestoreBtn = null;
 
 window.toggleVoiceDictation = function(targetId, btnEl, onCompleteCallback = null) {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -578,12 +683,16 @@ window.toggleVoiceDictation = function(targetId, btnEl, onCompleteCallback = nul
     const targetEl = document.getElementById(targetId);
     if (!targetEl) return;
 
-    // Si ya estaba escuchando en este mismo botón, detener
+    // Si ya estaba escuchando, detener limpiamente sin contaminar una posible nueva sesión
     if (window._activeSpeechRecognition) {
         const wasSameBtn = window._activeSpeechBtn === btnEl;
+        const prevRestore = window._activeSpeechRestoreBtn;
+        window._activeSpeechSessionId++;
         try { window._activeSpeechRecognition.stop(); } catch (e) {}
+        if (typeof prevRestore === 'function') prevRestore();
         window._activeSpeechRecognition = null;
         window._activeSpeechBtn = null;
+        window._activeSpeechRestoreBtn = null;
         if (wasSameBtn) return;
     }
 
@@ -594,12 +703,13 @@ window.toggleVoiceDictation = function(targetId, btnEl, onCompleteCallback = nul
     recognition.maxAlternatives = 1;
     recognition.continuous = false;
 
+    const sessionId = ++window._activeSpeechSessionId;
     const originalHtml = btnEl ? btnEl.innerHTML : '';
     const originalBg = btnEl ? btnEl.style.background : '';
     const originalColor = btnEl ? btnEl.style.color : '';
     const originalBorder = btnEl ? btnEl.style.borderColor : '';
 
-    const restoreBtn = () => {
+    const restoreVisualBtn = () => {
         if (btnEl) {
             btnEl.innerHTML = originalHtml;
             btnEl.style.background = originalBg;
@@ -607,8 +717,15 @@ window.toggleVoiceDictation = function(targetId, btnEl, onCompleteCallback = nul
             btnEl.style.borderColor = originalBorder;
             btnEl.classList.remove('voice-recording-pulse');
         }
-        window._activeSpeechRecognition = null;
-        window._activeSpeechBtn = null;
+    };
+
+    const restoreSession = () => {
+        restoreVisualBtn();
+        if (window._activeSpeechSessionId === sessionId) {
+            window._activeSpeechRecognition = null;
+            window._activeSpeechBtn = null;
+            window._activeSpeechRestoreBtn = null;
+        }
     };
 
     const isIconOnlyBtn = btnEl && (
@@ -630,8 +747,10 @@ window.toggleVoiceDictation = function(targetId, btnEl, onCompleteCallback = nul
 
     window._activeSpeechRecognition = recognition;
     window._activeSpeechBtn = btnEl;
+    window._activeSpeechRestoreBtn = restoreVisualBtn;
 
     recognition.onresult = (event) => {
+        if (window._activeSpeechSessionId !== sessionId) return;
         let transcript = '';
         let hasFinal = false;
         if (event.results) {
@@ -677,20 +796,20 @@ window.toggleVoiceDictation = function(targetId, btnEl, onCompleteCallback = nul
 
     recognition.onerror = (event) => {
         console.warn("Aviso dictado por voz:", event.error);
-        restoreBtn();
+        restoreSession();
         if (event.error === 'not-allowed') {
             alert("Permiso de micrófono denegado. Activa el permiso de micrófono en el navegador para usar el dictado por voz.");
         }
     };
 
     recognition.onend = () => {
-        restoreBtn();
+        restoreSession();
     };
 
     try {
         recognition.start();
     } catch (e) {
-        restoreBtn();
+        restoreSession();
     }
 };
 
@@ -712,9 +831,9 @@ window.openNearbyRadarModal = async function() {
         modal = document.createElement('div');
         modal.id = 'nearbyRadarModal';
         modal.className = 'modal-overlay';
-        modal.style.zIndex = '1200';
         document.body.appendChild(modal);
     }
+    modal.style.zIndex = '2600';
 
     modal.innerHTML = `
         <div class="modal-content" style="max-width: 520px; width: 96%; max-height: 90vh; border-radius: 24px; overflow: hidden; padding: 0; background: #f8fafc; margin: auto;">
@@ -894,11 +1013,17 @@ window.openNearbyRadarModal = async function() {
                 ? `<span style="background: #f5f3ff; color: #6d28d9; border: 1px solid #ddd6fe; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">👁️ Visitado ${item.lastVisitDays === 0 ? 'HOY' : `hace ${item.lastVisitDays}d`}</span>`
                 : '';
 
-            const safeCode = String(c.code || '').replace(/'/g, "\\'");
+            const clientCodeStr = String(c.code || '');
+            const safeCodeJson = JSON.stringify(clientCodeStr);
+            const mapsQuery = encodeURIComponent(`${c.address || ''} ${c.location || ''}`.trim());
             const mapsAction = hasCoords
-                ? `window.open('https://www.google.com/maps/dir/?api=1&destination=${item.lat},${item.lng}', '_blank')`
-                : `window.open('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent('${String((c.address || '') + ' ' + (c.location || '')).replace(/'/g, "\\'")}'), '_blank')`;
-            const cleanRadarPhone = String(c.phone || '').replace(/\s+/g, '');
+                ? `window.open('https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(item.lat)},${encodeURIComponent(item.lng)}', '_blank')`
+                : `window.open('https://www.google.com/maps/search/?api=1&query=' + ${JSON.stringify(mapsQuery)}, '_blank')`;
+            const rawPhone = String(c.phone || '').replace(/[^\d+]/g, '');
+            const cleanRadarPhone = rawPhone.startsWith('+')
+                ? '+' + rawPhone.slice(1).replace(/\+/g, '')
+                : rawPhone.replace(/\+/g, '');
+            const hasPhoneDigits = /\d/.test(cleanRadarPhone);
 
             return `
                 <div style="background: white; border: 1px solid #e2e8f0; border-radius: 18px; padding: 12px 14px; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);">
@@ -906,12 +1031,12 @@ window.openNearbyRadarModal = async function() {
                         <div style="min-width: 0; flex: 1;">
                             <div style="display: flex; align-items: center; gap: 6px;">
                                 <span style="background: #0f172a; color: white; font-size: 10px; font-weight: 900; padding: 2px 6px; border-radius: 6px;">#${idx + 1}</span>
-                                <span style="font-size: 11px; font-weight: 800; color: #64748b;">${c.code || ''}</span>
-                                <span style="font-size: 14px; font-weight: 900; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase;">${c.name || ''}</span>
+                                <span style="font-size: 11px; font-weight: 800; color: #64748b;">${escapeHtml(c.code || '')}</span>
+                                <span style="font-size: 14px; font-weight: 900; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase;">${escapeHtml(c.name || '')}</span>
                             </div>
                             <div style="font-size: 11px; font-weight: 700; color: #0369a1; margin-top: 2px; display: flex; align-items: center; gap: 4px;">
                                 <span class="material-icons-round" style="font-size: 13px;">place</span>
-                                <span>${c.location || 'Sin localidad'}${c.address ? ' · ' + c.address : ''}</span>
+                                <span>${escapeHtml(c.location || 'Sin localidad')}${c.address ? ' · ' + escapeHtml(c.address) : ''}</span>
                             </div>
                         </div>
                         <div style="background: #f0f9ff; color: #0284c7; border: 1px solid #bae6fd; padding: 4px 9px; border-radius: 10px; font-size: 12px; font-weight: 900; white-space: nowrap; flex-shrink: 0;">
@@ -922,20 +1047,20 @@ window.openNearbyRadarModal = async function() {
                     <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;">
                         ${statusBadge}
                         ${visitBadge}
-                        ${c.schedule ? `<span style="background: #f8fafc; color: #475569; border: 1px solid #e2e8f0; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">🕒 ${c.schedule}</span>` : ''}
+                        ${c.schedule ? `<span style="background: #f8fafc; color: #475569; border: 1px solid #e2e8f0; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">🕒 ${escapeHtml(c.schedule)}</span>` : ''}
                     </div>
 
                     ${c.notes ? `
                         <div style="background: #fffbeb; border-left: 3px solid #f59e0b; padding: 5px 8px; border-radius: 6px; font-size: 11px; color: #92400e; font-weight: 600; margin-bottom: 8px;">
-                            📝 ${c.notes}
+                            📝 ${escapeHtml(c.notes)}
                         </div>
                     ` : ''}
 
                     <div class="app-corp-row" style="margin-top: 8px; padding-top: 10px; border-top: 1px solid #f1f5f9;">
                         ${window.renderCorpActionBtn({ type: 'maps', onclick: mapsAction, label: 'Cómo llegar', compact: true })}
-                        ${window.renderCorpActionBtn({ type: 'phone', onclick: cleanRadarPhone ? `window.location.href='tel:${cleanRadarPhone}'` : '', label: 'Llamar', disabled: !cleanRadarPhone, compact: true })}
-                        ${window.renderCorpActionBtn({ type: 'order', onclick: `closeNearbyRadarModal(); window.openNewOrderForClient('${safeCode}')`, label: 'Pedido', compact: true })}
-                        ${window.renderCorpActionBtn({ type: 'detail', onclick: `closeNearbyRadarModal(); window.openClientDetailModal('${safeCode}')`, label: 'Ficha', compact: true })}
+                        ${window.renderCorpActionBtn({ type: 'phone', onclick: hasPhoneDigits ? `window.location.href=${JSON.stringify('tel:' + cleanRadarPhone)}` : '', label: 'Llamar', disabled: !hasPhoneDigits, compact: true })}
+                        ${window.renderCorpActionBtn({ type: 'order', onclick: `closeNearbyRadarModal(); window.openNewOrderForClient(${safeCodeJson})`, label: 'Pedido', compact: true })}
+                        ${window.renderCorpActionBtn({ type: 'detail', onclick: `closeNearbyRadarModal(); window.openClientDetailModal(${safeCodeJson})`, label: 'Ficha', compact: true })}
                     </div>
                 </div>
             `;
@@ -1142,10 +1267,10 @@ window.openWhatsAppSelectorModal = function(fullPhone, text) {
         modal = document.createElement('div');
         modal.id = 'commSelectorModal';
         modal.className = 'modal-overlay';
-        modal.style.zIndex = '2200';
         modal.onclick = (e) => { if (e.target === modal) modal.classList.remove('open'); };
         document.body.appendChild(modal);
     }
+    modal.style.zIndex = '2900';
 
     window._pendingWaPayload = { fullPhone, text };
 
@@ -1190,10 +1315,10 @@ window.openEmailSelectorModal = function(email, subject, body) {
         modal = document.createElement('div');
         modal.id = 'commSelectorModal';
         modal.className = 'modal-overlay';
-        modal.style.zIndex = '2200';
         modal.onclick = (e) => { if (e.target === modal) modal.classList.remove('open'); };
         document.body.appendChild(modal);
     }
+    modal.style.zIndex = '2900';
 
     window._pendingEmailPayload = { email, subject, body };
 
@@ -1209,7 +1334,7 @@ window.openEmailSelectorModal = function(email, subject, body) {
                 </button>
             </div>
             <div style="padding: 1.25rem 1.5rem; display: flex; flex-direction: column; gap: 10px;">
-                <p style="margin: 0 0 4px; font-size: 12.5px; color: #64748b; font-weight: 600;">Destinatario: <strong>${email}</strong></p>
+                <p style="margin: 0 0 4px; font-size: 12.5px; color: #64748b; font-weight: 600;">Destinatario: <strong>${escapeHtml(email)}</strong></p>
                 <button onclick="document.getElementById('commSelectorModal').classList.remove('open'); window.openAppEmail(window._pendingEmailPayload.email, window._pendingEmailPayload.subject, window._pendingEmailPayload.body, 'gmail')"
                         style="display: flex; align-items: center; justify-content: space-between; padding: 13px 16px; border-radius: 14px; border: 1.5px solid #bae6fd; background: #f0f9ff; color: #0369a1; font-weight: 800; font-size: 13.5px; cursor: pointer;">
                     <span style="display: flex; align-items: center; gap: 10px;">
@@ -1246,15 +1371,15 @@ window.openCommPrefsModal = function(clientCodeToRefresh = null) {
         modal = document.createElement('div');
         modal.id = 'commPrefsModal';
         modal.className = 'modal-overlay';
-        modal.style.zIndex = '2100';
         modal.onclick = (e) => { if (e.target === modal) modal.classList.remove('open'); };
         document.body.appendChild(modal);
     }
+    modal.style.zIndex = '2800';
 
     const currentWa = window.getWhatsAppPref();
     const currentEmail = window.getEmailPref();
     const currentWorkEmail = window.getWorkEmailAddress();
-    const safeClientCode = clientCodeToRefresh ? String(clientCodeToRefresh).replace(/'/g, "\\'") : '';
+    const safeClientCodeArg = escapeHtml(JSON.stringify(String(clientCodeToRefresh || '')));
 
     modal.innerHTML = `
         <div class="modal-content" style="max-width: 440px !important; width: 93% !important; padding: 0; border-radius: 24px; overflow: hidden; background: #ffffff;">
@@ -1304,7 +1429,7 @@ window.openCommPrefsModal = function(clientCodeToRefresh = null) {
                            style="width: 100%; padding: 11px 14px; border-radius: 12px; border: 1.5px solid #e2e8f0; background: #f8fafc; font-size: 13px; font-weight: 600; color: #0f172a; outline: none;">
                 </div>
 
-                <button type="button" onclick="window.saveCommPrefsFromModal('${safeClientCode}')"
+                <button type="button" onclick="window.saveCommPrefsFromModal(${safeClientCodeArg})"
                         style="width: 100%; margin-top: 4px; padding: 13px; border-radius: 14px; border: none; background: #0284c7; color: white; font-size: 13.5px; font-weight: 800; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 12px rgba(2, 132, 199, 0.25);">
                     <span class="material-icons-round" style="font-size: 18px;">check_circle</span>
                     <span>Guardar Preferencias</span>
@@ -1338,7 +1463,7 @@ window.saveCommPrefsFromModal = function(clientCodeToRefresh = '') {
 // BOTÓN 'X' UNIVERSAL DE BORRADO RÁPIDO PARA TODOS LOS CUADROS DE TEXTO
 // ============================================================================
 
-window.enhanceClearableInputs = function(root = document) {
+window.initClearableInputs = function(root = document) {
     if (!root || !root.querySelectorAll) return;
     const candidates = root.querySelectorAll(
         'input[type="text"], input[type="tel"], input[type="email"], input[type="number"], input[type="search"], textarea'
@@ -1419,24 +1544,24 @@ window.enhanceClearableInputs = function(root = document) {
     });
 };
 
+// Alias de compatibilidad hacia atrás
+window.enhanceClearableInputs = window.initClearableInputs;
+
 if (typeof document !== 'undefined') {
-    const startClearableObserver = () => {
-        window.enhanceClearableInputs(document);
-        const obs = new MutationObserver(() => {
-            window.enhanceClearableInputs(document);
-        });
-        if (document.body) {
-            obs.observe(document.body, { childList: true, subtree: true });
+    const startClearableInputs = () => {
+        window.initClearableInputs(document);
+        if (!window._clearableFocusListenerAttached) {
+            window._clearableFocusListenerAttached = true;
+            document.addEventListener('focusin', (e) => {
+                if (e.target && e.target._syncClearBtn) e.target._syncClearBtn();
+            });
         }
-        document.addEventListener('focusin', (e) => {
-            if (e.target && e.target._syncClearBtn) e.target._syncClearBtn();
-        });
     };
 
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', startClearableObserver);
+        document.addEventListener('DOMContentLoaded', startClearableInputs);
     } else {
-        startClearableObserver();
+        startClearableInputs();
     }
 }
 

@@ -79,13 +79,92 @@ if (typeof dataManager === 'undefined') {
     window.dataManager = new DataManager();
 }
 
+function hideSplashScreen() {
+    const splash = document.getElementById('splash-screen');
+    if (splash) splash.classList.add('splash-hidden');
+}
+
+function showSwUpdateBanner(reg, targetWorker = null) {
+    if (document.getElementById('sw-update-banner')) return;
+
+    const banner = document.createElement('div');
+    banner.id = 'sw-update-banner';
+    banner.className = 'sw-update-banner';
+    banner.setAttribute('role', 'status');
+    banner.setAttribute('aria-live', 'polite');
+    banner.style.zIndex = '4000';
+
+    banner.innerHTML = [
+        '<div class="sw-update-text">',
+            '<span class="material-icons-round" style="font-size:20px;color:#38bdf8;">system_update</span>',
+            '<span>Nueva versión disponible</span>',
+        '</div>',
+        '<div class="sw-update-actions">',
+            '<button type="button" id="sw-update-btn" class="sw-update-btn">Actualizar</button>',
+            '<button type="button" id="sw-update-dismiss" class="sw-update-dismiss" aria-label="Cerrar aviso">✕</button>',
+        '</div>'
+    ].join('');
+
+    document.body.appendChild(banner);
+
+    const updateBtn = document.getElementById('sw-update-btn');
+    const dismissBtn = document.getElementById('sw-update-dismiss');
+
+    if (dismissBtn) {
+        dismissBtn.addEventListener('click', () => {
+            banner.remove();
+        });
+    }
+
+    if (updateBtn) {
+        updateBtn.addEventListener('click', () => {
+            window._swUpdateUserTriggered = true;
+            updateBtn.disabled = true;
+            updateBtn.textContent = 'Actualizando...';
+            const worker = reg.waiting || targetWorker;
+            if (worker) {
+                worker.postMessage({ type: 'SKIP_WAITING' });
+            } else {
+                window.location.reload();
+            }
+        });
+    }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
     console.log("Iniciando Aplicación...");
 
+    // Timeout de seguridad para garantizar que #splash-screen nunca bloquee la app
+    const splashSafetyTimer = setTimeout(hideSplashScreen, 8000);
+
     // Registrar Service Worker para funcionamiento 100% Offline en ruta
     if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+        const hadController = !!navigator.serviceWorker.controller;
+        let refreshingForSw = false;
+
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (refreshingForSw) return;
+            if (!hadController && !window._swUpdateUserTriggered) return;
+            refreshingForSw = true;
+            window.location.reload();
+        });
+
         navigator.serviceWorker.register('./sw.js')
-            .then(reg => console.log('[SW] Modo Offline activo:', reg.scope))
+            .then(reg => {
+                console.log('[SW] Modo Offline activo:', reg.scope);
+                if (reg.waiting && navigator.serviceWorker.controller) {
+                    showSwUpdateBanner(reg, reg.waiting);
+                }
+                reg.addEventListener('updatefound', () => {
+                    const newWorker = reg.installing;
+                    if (!newWorker) return;
+                    newWorker.addEventListener('statechange', () => {
+                        if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                            showSwUpdateBanner(reg, newWorker);
+                        }
+                    });
+                });
+            })
             .catch(err => console.warn('[SW] No se pudo registrar el Service Worker:', err));
     }
 
@@ -113,20 +192,28 @@ document.addEventListener('DOMContentLoaded', async () => {
         // 3b. Sincronizar en segundo plano cambios de clientes pendientes si hay cobertura
         if (dataManager && typeof dataManager.flushPendingClientSync === 'function') {
             dataManager.flushPendingClientSync().then(res => {
-                if (res && res.flushed > 0) {
-                    console.log(`Sincronizados automáticamente ${res.flushed} cambios pendientes de clientes con Drive.`);
+                const syncedCount = (res && (res.flushed || res.synced)) || 0;
+                if (syncedCount > 0) {
+                    console.log(`Sincronizados automáticamente ${syncedCount} cambios pendientes de clientes con Drive.`);
                 }
             }).catch(err => console.warn("No se pudo vaciar la cola de clientes al iniciar:", err));
         }
 
         // 4. Renderizar vista inicial (Dashboard)
         if (typeof renderDash === 'function') {
-            renderDash().catch(err => {
+            await renderDash().catch(err => {
                 console.error("Error al renderizar el Dashboard:", err);
+                hideSplashScreen();
             });
+            clearTimeout(splashSafetyTimer);
+        } else {
+            clearTimeout(splashSafetyTimer);
+            hideSplashScreen();
         }
 
     } catch (error) {
+        clearTimeout(splashSafetyTimer);
+        hideSplashScreen();
         console.error('Error crítico durante la inicialización:', error);
         
         const appContainer = document.getElementById('app');
@@ -138,7 +225,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     '<p style="color: #64748b; font-size: 14px; margin-bottom: 1.5rem;">',
                         'No se ha podido conectar con la base de datos local. Por favor, intenta recargar la página.',
                     '</p>',
-                    '<button onclick="window.location.reload()" style="background: #009ee3; color: white; border: none; padding: 12px 24px; border-radius: 12px; font-weight: 700; cursor: pointer;">',
+                    '<button onclick="window.location.reload()" style="background: #009ee3; color: white; border: none; padding: 12px 24px; border-radius: 12px; font-weight: 700; cursor: pointer; min-height: 44px;">',
                         'Recargar Ahora',
                     '</button>',
                 '</div>'
@@ -149,21 +236,39 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 /**
  * Utilidad Premium: Ajusta automáticamente el tamaño de la fuente para que el texto quepa en una sola línea.
+ * Usa búsqueda binaria (precisión 0.5px) para minimizar reflows forzados.
  */
 function autoShrinkText(element, minFontSize = 8) {
-    if (!element || !element.clientWidth) return;
-    
+    if (!element) return;
+    const clientWidth = element.clientWidth;
+    if (!clientWidth) return;
+
     if (!element.dataset.originalSize) {
         element.dataset.originalSize = window.getComputedStyle(element).fontSize;
     }
-    
-    let currentFontSize = parseFloat(element.dataset.originalSize);
-    element.style.fontSize = currentFontSize + "px";
-    
-    while (element.scrollWidth > (element.clientWidth + 2) && currentFontSize > minFontSize) {
-        currentFontSize -= 0.5;
-        element.style.fontSize = currentFontSize + "px";
+
+    const originalSize = parseFloat(element.dataset.originalSize);
+    if (!Number.isFinite(originalSize) || originalSize <= minFontSize) return;
+
+    element.style.fontSize = originalSize + "px";
+    if (element.scrollWidth <= clientWidth + 2) return;
+
+    let low = minFontSize;
+    let high = originalSize;
+    let best = minFontSize;
+
+    for (let i = 0; i < 10 && low <= high; i++) {
+        const mid = Math.round(((low + high) / 2) * 2) / 2;
+        element.style.fontSize = mid + "px";
+        if (element.scrollWidth <= element.clientWidth + 2) {
+            best = mid;
+            low = mid + 0.5;
+        } else {
+            high = mid - 0.5;
+        }
     }
+
+    element.style.fontSize = best + "px";
 }
 
 window.autoShrinkText = autoShrinkText;

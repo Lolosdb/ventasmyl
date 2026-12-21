@@ -1,4 +1,6 @@
 {
+  "id": "./",
+  "scope": "./",
   "name": "App Ventas Lolo Serantes",
   "short_name": "Ventas",
   "description": "Aplicación de gestión de ventas y clientes",
@@ -19,6 +21,12 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "src/assets/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

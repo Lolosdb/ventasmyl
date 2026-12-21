@@ -4,8 +4,9 @@
  * y teselas del mapa visitadas para funcionar al 100% sin cobertura móvil.
  */
 
-const CACHE_NAME = 'app-ventas-shell-v9.21';
-const RUNTIME_CACHE = 'app-ventas-runtime-v9.21';
+const CACHE_NAME = 'app-ventas-shell-v10.0';
+const RUNTIME_CACHE = 'app-ventas-runtime-v10.0';
+const MAX_RUNTIME_ENTRIES = 180;
 
 const CORE_ASSETS = [
     './',
@@ -34,7 +35,6 @@ const CORE_ASSETS = [
     './src/css/departamentos.css',
     './src/js/db.js',
     './src/js/data-manager.js',
-    './src/js/data.js',
     './src/js/render/common.js',
     './src/js/render/dashboard.js',
     './src/js/render/pedidos.js',
@@ -59,15 +59,43 @@ const EXTERNAL_CDN_ASSETS = [
     'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js'
 ];
 
+const EXTERNAL_CDN_SET = new Set(EXTERNAL_CDN_ASSETS);
+
+async function trimRuntimeCache(cache) {
+    try {
+        const keys = await cache.keys();
+        if (keys.length <= MAX_RUNTIME_ENTRIES) return;
+
+        let toDelete = keys.length - MAX_RUNTIME_ENTRIES;
+        // Priorizar la eliminación de teselas/recursos dinámicos manteniendo intactas las librerías CDN esenciales
+        for (const req of keys) {
+            if (toDelete <= 0) break;
+            if (!EXTERNAL_CDN_SET.has(req.url)) {
+                await cache.delete(req);
+                toDelete--;
+            }
+        }
+        if (toDelete > 0) {
+            const remainingKeys = await cache.keys();
+            for (const req of remainingKeys) {
+                if (toDelete <= 0) break;
+                await cache.delete(req);
+                toDelete--;
+            }
+        }
+    } catch (err) {
+        console.warn('[SW] Error recortando RUNTIME_CACHE:', err);
+    }
+}
+
 self.addEventListener('install', (event) => {
     event.waitUntil(
         (async () => {
             const cache = await caches.open(CACHE_NAME);
-            // Cachear archivos locales esenciales
-            await Promise.allSettled(
-                CORE_ASSETS.map(url => cache.add(url).catch(err => console.warn('[SW] No se pudo cachear recurso local:', url, err)))
-            );
-            // Cachear librerías CDN externas
+            // Instalación atómica de archivos locales esenciales: si falla alguno, no se activa un SW incompleto
+            await cache.addAll(CORE_ASSETS);
+
+            // Pre-cacheo tolerante de librerías CDN externas
             const runtimeCache = await caches.open(RUNTIME_CACHE);
             await Promise.allSettled(
                 EXTERNAL_CDN_ASSETS.map(async (url) => {
@@ -82,9 +110,14 @@ self.addEventListener('install', (event) => {
                     }
                 })
             );
-            await self.skipWaiting();
         })()
     );
+});
+
+self.addEventListener('message', (event) => {
+    if (event.data && event.data.type === 'SKIP_WAITING') {
+        self.skipWaiting();
+    }
 });
 
 self.addEventListener('activate', (event) => {
@@ -135,13 +168,19 @@ self.addEventListener('fetch', (event) => {
                     .then(async (networkRes) => {
                         if (networkRes && (networkRes.ok || networkRes.type === 'opaque')) {
                             const cache = await caches.open(RUNTIME_CACHE);
-                            cache.put(request, networkRes.clone());
+                            await cache.put(request, networkRes.clone());
+                            // Limitar el tamaño de RUNTIME_CACHE (teselas, fuentes .woff2, etc.)
+                            await trimRuntimeCache(cache);
                         }
                         return networkRes;
                     })
                     .catch(() => null);
 
-                return cached || (await fetchPromise) || new Response('', { status: 504, statusText: 'Offline' });
+                if (cached) {
+                    event.waitUntil(fetchPromise);
+                    return cached;
+                }
+                return (await fetchPromise) || new Response('', { status: 504, statusText: 'Offline' });
             })()
         );
         return;

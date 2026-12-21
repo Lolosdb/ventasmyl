@@ -2,11 +2,43 @@
  * Lógica de gestión de Clientes
  */
 
+const CLIENTS_PAGE_SIZE = 60;
+let _clientsVisibleLimit = CLIENTS_PAGE_SIZE;
+let _allClientesCache = [];
+let _allClientesLocTotals = {};
+
 function getClientScriptUrl() {
     return localStorage.getItem('apps_script_url') || (typeof DEFAULT_SCRIPT_URL !== 'undefined' ? DEFAULT_SCRIPT_URL : (typeof GOOGLE_SCRIPT_URL !== 'undefined' ? GOOGLE_SCRIPT_URL : ''));
 }
 
+function escapeClientHtml(value) {
+    if (typeof window.escapeHtml === 'function') return window.escapeHtml(value);
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function _jsClientArg(val) {
+    return escapeClientHtml(JSON.stringify(String(val ?? '')));
+}
+
+function refreshOriginViewAfterClientChange() {
+    const view = window.currentView;
+    if (view === 'dash' && typeof window.renderDash === 'function') return window.renderDash(true);
+    if (view === 'mapa' && typeof window.renderMapa === 'function') return window.renderMapa(true);
+    if (view === 'alertas' && typeof window.renderAlertas === 'function') return window.renderAlertas(true);
+    if (view === 'ideas' && typeof window.renderIdeas === 'function') return window.renderIdeas(true);
+    if (view === 'pedidos' && typeof window.renderPedidos === 'function') return window.renderPedidos(true);
+    if (view === 'clientes' || !view) return renderClientes(true);
+}
+
 async function renderClientes(isBack = false) {
+    if (!isBack) {
+        _clientsVisibleLimit = CLIENTS_PAGE_SIZE;
+    }
     if (typeof updateHistoryState === 'function') updateHistoryState('clientes', isBack);
     const app = document.getElementById('app');
     const headerHtml = getCommonHeaderHtml('Clientes');
@@ -35,11 +67,11 @@ async function renderClientes(isBack = false) {
                     <span class="material-icons-round">upload_file</span>
                     <span>Importar Excel</span>
                 </button>
-                <button type="button" class="pro-sync-btn is-drive-down" onclick="handleDriveImport()">
+                <button type="button" class="pro-sync-btn is-drive-down" onclick="handleDriveImport(this)">
                     <span class="material-icons-round">cloud_download</span>
                     <span>Bajar Drive</span>
                 </button>
-                <button type="button" class="pro-sync-btn is-drive-up" onclick="handleDriveExportClients()">
+                <button type="button" class="pro-sync-btn is-drive-up" onclick="handleDriveExportClients(this)">
                     <span class="material-icons-round">cloud_upload</span>
                     <span>Subir Drive</span>
                 </button>
@@ -66,7 +98,6 @@ async function renderClientes(isBack = false) {
                    class="pro-search-input"
                    placeholder="Buscar por nombre, código o población..." 
                    oninput="filterClients(this.value)" 
-                   onkeyup="filterClients(this.value)" 
                    onkeydown="if(event.key==='Enter') this.blur()">
             <div class="pro-search-actions">
                 <button type="button" id="clearSearchBtn" class="pro-search-clear-btn" 
@@ -95,100 +126,159 @@ async function renderClientes(isBack = false) {
         return nA.localeCompare(nB, 'es', { sensitivity: 'base' });
     });
 
-    contentHtml += '<div id="clientsList" class="clients-list">';
-    if (clients.length === 0) {
-        contentHtml += '<div class="text-center p-8 text-secondary">No hay clientes registrados</div>';
-    } else {
-        const locGroups = [];
-        const locGroupMap = new Map();
-        clients.forEach(client => {
-            if (!client) return;
-            const rawLoc = String(client.location || '').trim();
-            const groupKey = _normSearchStr(rawLoc) || '__sin_ubicacion__';
-            if (!locGroupMap.has(groupKey)) {
-                const group = {
-                    label: rawLoc ? rawLoc.toUpperCase() : 'SIN UBICACIÓN',
-                    items: []
-                };
-                locGroupMap.set(groupKey, group);
-                locGroups.push(group);
-            }
-            locGroupMap.get(groupKey).items.push(client);
-        });
+    _allClientesLocTotals = {};
+    _allClientesCache = clients.filter(Boolean).map(client => {
+        const rawLoc = String(client.location || '').trim();
+        const locKey = _normSearchStr(rawLoc) || '__sin_ubicacion__';
+        const locLabel = rawLoc ? rawLoc.toUpperCase() : 'SIN UBICACIÓN';
+        _allClientesLocTotals[locKey] = (_allClientesLocTotals[locKey] || 0) + 1;
+        const searchKey = _normSearchStr(
+            `${client.code || ''} ${client.name || ''} ${client.contact || ''} ${client.location || ''} ${client.province || ''} ${client.address || ''} ${client.nif || ''}`
+        );
+        return {
+            client,
+            locKey,
+            locLabel,
+            searchKey
+        };
+    });
 
-        locGroups.forEach(group => {
-            contentHtml += `
-                <div class="pro-loc-group">
-                    <div class="pro-loc-divider">
-                        <span class="pro-loc-divider-left">
-                            <span class="material-icons-round">place</span>
-                            <span>${escapeClientHtml(group.label)}</span>
-                        </span>
-                        <span class="pro-loc-divider-count" data-total-count="${group.items.length}">${group.items.length}</span>
-                    </div>
-            `;
-
-            group.items.forEach(client => {
-                const searchCode = String(client.code || '').toLowerCase().replace(/"/g, '&quot;');
-                const searchName = String(client.name || '').toLowerCase().replace(/"/g, '&quot;');
-                const searchLoc = String(client.location || '').toLowerCase().replace(/"/g, '&quot;');
-                const searchContact = String(client.contact || '').toLowerCase().replace(/"/g, '&quot;');
-                const searchProv = String(client.province || '').toLowerCase().replace(/"/g, '&quot;');
-                const hasFixedNotes = Boolean(client.notes && String(client.notes).trim().length > 0);
-
-                contentHtml += `
-                    <div class="client-card pro-client-item" 
-                         onclick="openClientDetailModal('${String(client.code || '').replace(/'/g, "\\'")}')"
-                         data-name="${searchCode} ${searchName} ${searchContact}" 
-                         data-location="${searchLoc} ${searchProv}">
-                        <div class="pro-client-item-body">
-                            <div class="pro-client-item-top">
-                                <span class="pro-client-code-badge">${escapeClientHtml(client.code || '---')}</span>
-                                <span class="pro-client-name">${escapeClientHtml(client.name || 'Sin Nombre')}</span>
-                                ${hasFixedNotes ? '<span class="material-icons-round pro-client-note-pin" title="Tiene nota fija">push_pin</span>' : ''}
-                            </div>
-                            <div class="pro-client-meta-row">
-                                <span class="pro-meta-pill pro-meta-loc">
-                                    <span class="material-icons-round">place</span>
-                                    ${escapeClientHtml(client.location || 'Sin ubicación')}
-                                </span>
-                                ${client.contact ? `
-                                    <span class="pro-meta-pill pro-meta-contact">
-                                        <span class="material-icons-round">person</span>
-                                        ${escapeClientHtml(client.contact)}
-                                    </span>
-                                ` : ''}
-                                ${client.lastVisitDate ? `
-                                    <span class="pro-meta-pill pro-meta-visit" title="Última visita registrada">
-                                        <span class="material-icons-round">visibility</span>
-                                        ${new Date(client.lastVisitDate).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' })}
-                                    </span>
-                                ` : ''}
-                                ${client.pendingSync ? `
-                                    <span class="pro-meta-pill pro-meta-sync" title="Pendiente de subir a Drive">
-                                        <span class="material-icons-round">cloud_queue</span>
-                                        Pendiente
-                                    </span>
-                                ` : ''}
-                            </div>
-                        </div>
-                        <span class="material-icons-round pro-client-chevron">chevron_right</span>
-                    </div>
-                `;
-            });
-
-            contentHtml += '</div>';
-        });
-    }
-    contentHtml += '</div>';
+    const { listHtml, loadMoreHtml } = buildClientesListHtml('');
+    contentHtml += `<div id="clientsList" class="clients-list">${listHtml}</div>`;
+    contentHtml += `<div id="clientsLoadMoreWrap">${loadMoreHtml}</div>`;
 
     injectClientModals();
 
     contentHtml += '</main>';
     contentHtml += renderBottomNav('clientes');
     app.innerHTML = headerHtml + contentHtml; if(window.restoreScroll) window.restoreScroll();
-    
+    if (typeof window.initClearableInputs === 'function') window.initClearableInputs(app);
     if (window.activeCurrentNav) window.activeCurrentNav('clientes');
+}
+
+function buildClientesListHtml(rawQuery = '') {
+    if (!_allClientesCache || _allClientesCache.length === 0) {
+        return {
+            listHtml: '<div class="text-center p-8 text-secondary">No hay clientes registrados</div>',
+            loadMoreHtml: ''
+        };
+    }
+
+    const q = _normSearchStr(rawQuery);
+    const isSearching = q.length > 0;
+    const matched = isSearching
+        ? _allClientesCache.filter(item => item.searchKey.includes(q))
+        : _allClientesCache;
+
+    if (matched.length === 0) {
+        return {
+            listHtml: '<div class="text-center p-8 text-secondary">No hay clientes que coincidan con tu búsqueda</div>',
+            loadMoreHtml: ''
+        };
+    }
+
+    const visibleItems = isSearching ? matched : matched.slice(0, _clientsVisibleLimit);
+    const locGroups = [];
+    const locGroupMap = new Map();
+    visibleItems.forEach(item => {
+        if (!locGroupMap.has(item.locKey)) {
+            const group = {
+                locKey: item.locKey,
+                label: item.locLabel,
+                items: []
+            };
+            locGroupMap.set(item.locKey, group);
+            locGroups.push(group);
+        }
+        locGroupMap.get(item.locKey).items.push(item);
+    });
+
+    let listHtml = '';
+    locGroups.forEach(group => {
+        const totalInGroup = _allClientesLocTotals[group.locKey] || group.items.length;
+        const countText = (isSearching || group.items.length !== totalInGroup)
+            ? `${group.items.length}/${totalInGroup}`
+            : String(totalInGroup);
+
+        listHtml += `
+            <div class="pro-loc-group">
+                <div class="pro-loc-divider">
+                    <span class="pro-loc-divider-left">
+                        <span class="material-icons-round">place</span>
+                        <span>${escapeClientHtml(group.label)}</span>
+                    </span>
+                    <span class="pro-loc-divider-count" data-total-count="${totalInGroup}">${countText}</span>
+                </div>
+        `;
+
+        group.items.forEach(({ client, searchKey }) => {
+            const hasFixedNotes = Boolean(client.notes && String(client.notes).trim().length > 0);
+            const codeAttr = escapeClientHtml(String(client.code || ''));
+            const visitDateStr = client.lastVisitDate ? formatShortOrderDate(client.lastVisitDate) : '';
+
+            listHtml += `
+                <div class="client-card pro-client-item" 
+                     data-client-code="${codeAttr}"
+                     data-search="${escapeClientHtml(searchKey)}"
+                     onclick="openClientDetailModal(this.dataset.clientCode)">
+                    <div class="pro-client-item-body">
+                        <div class="pro-client-item-top">
+                            <span class="pro-client-code-badge">${escapeClientHtml(client.code || '---')}</span>
+                            <span class="pro-client-name">${escapeClientHtml(client.name || 'Sin Nombre')}</span>
+                            ${hasFixedNotes ? '<span class="material-icons-round pro-client-note-pin" title="Tiene nota fija">push_pin</span>' : ''}
+                        </div>
+                        <div class="pro-client-meta-row">
+                            <span class="pro-meta-pill pro-meta-loc">
+                                <span class="material-icons-round">place</span>
+                                ${escapeClientHtml(client.location || 'Sin ubicación')}
+                            </span>
+                            ${client.contact ? `
+                                <span class="pro-meta-pill pro-meta-contact">
+                                    <span class="material-icons-round">person</span>
+                                    ${escapeClientHtml(client.contact)}
+                                </span>
+                            ` : ''}
+                            ${visitDateStr && visitDateStr !== '--/--/--' ? `
+                                <span class="pro-meta-pill pro-meta-visit" title="Última visita registrada">
+                                    <span class="material-icons-round">visibility</span>
+                                    ${visitDateStr}
+                                </span>
+                            ` : ''}
+                            ${client.pendingSync ? `
+                                <span class="pro-meta-pill pro-meta-sync" title="Pendiente de subir a Drive">
+                                    <span class="material-icons-round">cloud_queue</span>
+                                    Pendiente
+                                </span>
+                            ` : ''}
+                        </div>
+                    </div>
+                    <span class="material-icons-round pro-client-chevron">chevron_right</span>
+                </div>
+            `;
+        });
+
+        listHtml += '</div>';
+    });
+
+    const remaining = !isSearching ? Math.max(0, matched.length - visibleItems.length) : 0;
+    const loadMoreHtml = remaining > 0
+        ? `
+            <div style="padding: 12px 0 4px;">
+                <button type="button" id="btnShowMoreClients" onclick="showMoreClients()" class="pro-btn-secondary-action" style="width: 100%; min-height: 46px; justify-content: center;">
+                    <span class="material-icons-round">expand_more</span>
+                    <span>Mostrar más clientes (${remaining} restantes)</span>
+                </button>
+            </div>
+        `
+        : '';
+
+    return { listHtml, loadMoreHtml };
+}
+
+function showMoreClients() {
+    _clientsVisibleLimit += CLIENTS_PAGE_SIZE;
+    const inputEl = document.getElementById('clientSearchInput');
+    filterClients(inputEl ? inputEl.value : '');
 }
 
 function _normSearchStr(str) {
@@ -202,46 +292,19 @@ function _normSearchStr(str) {
 function filterClients(query) {
     const inputEl = document.getElementById('clientSearchInput');
     const rawQuery = (query !== undefined && query !== null) ? query : (inputEl ? inputEl.value : '');
-    const q = _normSearchStr(rawQuery);
-    
-    // Usar utilidad global para el botón X
     toggleClearSearch('clientSearchInput', 'clearSearchBtn');
 
-    document.querySelectorAll('#clientsList .pro-loc-group').forEach(group => {
-        let visibleInGroup = 0;
-        group.querySelectorAll('.client-card').forEach(card => {
-            const name = _normSearchStr(card.getAttribute('data-name'));
-            const loc = _normSearchStr(card.getAttribute('data-location'));
-            const text = !q ? '' : _normSearchStr(card.textContent);
-            const matches = !q || name.includes(q) || loc.includes(q) || text.includes(q);
-            if (matches) {
-                card.style.setProperty('display', 'flex', 'important');
-                visibleInGroup++;
-            } else {
-                card.style.setProperty('display', 'none', 'important');
-            }
-        });
-
-        group.style.display = visibleInGroup > 0 ? '' : 'none';
-        const countEl = group.querySelector('.pro-loc-divider-count');
-        if (countEl) {
-            const total = countEl.getAttribute('data-total-count') || String(visibleInGroup);
-            countEl.textContent = q ? `${visibleInGroup}/${total}` : total;
-        }
-    });
+    const listEl = document.getElementById('clientsList');
+    const loadMoreWrap = document.getElementById('clientsLoadMoreWrap');
+    if (listEl) {
+        const { listHtml, loadMoreHtml } = buildClientesListHtml(rawQuery);
+        listEl.innerHTML = listHtml;
+        if (loadMoreWrap) loadMoreWrap.innerHTML = loadMoreHtml;
+    }
 }
 
 function clearClientSearch() {
     clearSearchField('clientSearchInput', 'clearSearchBtn', () => filterClients(''));
-}
-
-function escapeClientHtml(value) {
-    return String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
 }
 
 function formatShortOrderDate(dateValue) {
@@ -351,14 +414,18 @@ async function openClientDetailModal(clientCode) {
         }).join('');
     }
 
-    const safeCode = String(client.code || '').replace(/'/g, "\\'");
+    const codeJsAttr = _jsClientArg(client.code || '');
     const lastVisitFormatted = client.lastVisitDate ? formatShortOrderDate(client.lastVisitDate) : '';
 
-    const cleanPhone1 = (client.phone || '').replace(/[\s'"\\]/g, '');
-    const cleanPhone2 = (client.phone2 || '').replace(/[\s'"\\]/g, '');
-    const primaryCallPhone = cleanPhone1 || cleanPhone2;
+    const cleanPhone1 = String(client.phone || '').replace(/[^\d+]/g, '');
+    const cleanPhone2 = String(client.phone2 || '').replace(/[^\d+]/g, '');
+    const cleanWa1 = String(client.phone || '').replace(/\D/g, '');
+    const cleanWa2 = String(client.phone2 || '').replace(/\D/g, '');
+    const hasPhone1 = /\d{6,}/.test(cleanWa1);
+    const hasPhone2 = /\d{6,}/.test(cleanWa2);
+    const primaryCallPhone = hasPhone1 ? cleanPhone1 : (hasPhone2 ? cleanPhone2 : '');
+    const primaryWaPhone = hasPhone1 ? cleanWa1 : (hasPhone2 ? cleanWa2 : '');
     const cleanEmail = (client.email || '').trim();
-    const safeEmailArg = cleanEmail.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
     const cleanCp = String(client.cp ?? client.CP ?? client.codigoPostal ?? '').trim();
     const cleanLocation = String(client.location || '').trim();
@@ -372,9 +439,8 @@ async function openClientDetailModal(clientCode) {
         .filter(Boolean)
         .join(', ');
     const hasMapsTarget = Boolean((client.lat && client.lng) || mapsFallbackQuery);
-    const safeLat = String(client.lat || '').replace(/'/g, "\\'");
-    const safeLng = String(client.lng || '').replace(/'/g, "\\'");
-    const safeMapsQuery = mapsFallbackQuery.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const rawLat = String(client.lat || '');
+    const rawLng = String(client.lng || '');
 
     const savedNoteText = String(client.notes || '').trim();
     const hasSavedNotes = savedNoteText.length > 0;
@@ -415,14 +481,14 @@ async function openClientDetailModal(clientCode) {
                           data-saved-notes="${escapeClientHtml(client.notes || '')}"
                           placeholder="Escribe o dicta la nota fija (déjalo vacío para borrarla)...">${escapeClientHtml(client.notes || '')}</textarea>
                 <div class="cd-notes-toolbar">
-                    <button type="button" class="cd-notes-mic-btn" onclick="window.toggleVoiceDictation('clientPinnedNotesInput', this, () => saveQuickClientNotes('${safeCode}', true, 'top'))" title="Dictar nota por voz">
+                    <button type="button" class="cd-notes-mic-btn" onclick="window.toggleVoiceDictation('clientPinnedNotesInput', this, () => saveQuickClientNotes(${codeJsAttr}, true, 'top'))" title="Dictar nota por voz">
                         <span class="material-icons-round">mic</span>
                         <span>Dictar</span>
                     </button>
                     <button type="button" class="cd-notes-cancel-btn" onclick="cancelEditClientQuickNotes()">
                         Cancelar
                     </button>
-                    <button type="button" class="cd-notes-save-btn" onclick="saveQuickClientNotes('${safeCode}', false, 'top')">
+                    <button type="button" class="cd-notes-save-btn" onclick="saveQuickClientNotes(${codeJsAttr}, false, 'top')">
                         Guardar
                     </button>
                 </div>
@@ -462,19 +528,19 @@ async function openClientDetailModal(clientCode) {
                     <div class="cd-info-item">
                         <span class="material-icons-round cd-info-icon">call</span>
                         <div class="cd-info-text">
-                            ${cleanPhone1
-                                ? `<button type="button" class="cd-info-value cd-copyable" onclick="copyClientField('${cleanPhone1}', 'Teléfono', this)" title="Pulsa para copiar">${escapeClientHtml(client.phone)}</button>`
-                                : `<span class="cd-info-value cd-muted">---</span>`}
+                            ${hasPhone1
+                                ? `<button type="button" class="cd-info-value cd-copyable" data-copy-val="${escapeClientHtml(cleanPhone1)}" onclick="copyClientField(this.dataset.copyVal, 'Teléfono', this)" title="Pulsa para copiar">${escapeClientHtml(client.phone)}</button>`
+                                : `<span class="cd-info-value cd-muted">${client.phone ? escapeClientHtml(client.phone) : '---'}</span>`}
                             <span class="cd-info-label">Teléfono</span>
-                            ${cleanPhone2 ? `
+                            ${hasPhone2 ? `
                             <div class="cd-secondary-phone-row">
-                                <button type="button" class="cd-secondary-phone-link cd-copyable" onclick="copyClientField('${cleanPhone2}', 'Teléfono 2', this)" title="Pulsa para copiar">
+                                <button type="button" class="cd-secondary-phone-link cd-copyable" data-copy-val="${escapeClientHtml(cleanPhone2)}" onclick="copyClientField(this.dataset.copyVal, 'Teléfono 2', this)" title="Pulsa para copiar">
                                     Alt: ${escapeClientHtml(client.phone2)}
                                 </button>
-                                <button type="button" class="cd-mini-comm-btn cd-mini-call" onclick="window.location.href='tel:${cleanPhone2}'" title="Llamar al secundario">
+                                <button type="button" class="cd-mini-comm-btn cd-mini-call" data-tel-val="${escapeClientHtml(cleanPhone2)}" onclick="window.location.href='tel:' + this.dataset.telVal" title="Llamar al secundario">
                                     <span class="material-icons-round">call</span>
                                 </button>
-                                <button type="button" class="cd-mini-comm-btn cd-mini-wa" onclick="window.openAppWhatsApp('${cleanPhone2}')" title="Whatsapp al secundario">
+                                <button type="button" class="cd-mini-comm-btn cd-mini-wa" data-wa-val="${escapeClientHtml(cleanWa2)}" onclick="window.openAppWhatsApp(this.dataset.waVal)" title="Whatsapp al secundario">
                                     <span class="material-icons-round">chat</span>
                                 </button>
                             </div>
@@ -486,7 +552,7 @@ async function openClientDetailModal(clientCode) {
                         <span class="material-icons-round cd-info-icon">mail</span>
                         <div class="cd-info-text">
                             ${cleanEmail
-                                ? `<button type="button" class="cd-info-value cd-info-email cd-copyable" onclick="copyClientField('${safeEmailArg}', 'Mail', this)" title="Pulsa para copiar">${escapeClientHtml(cleanEmail)}</button>`
+                                ? `<button type="button" class="cd-info-value cd-info-email cd-copyable" data-copy-val="${escapeClientHtml(cleanEmail)}" onclick="copyClientField(this.dataset.copyVal, 'Mail', this)" title="Pulsa para copiar">${escapeClientHtml(cleanEmail)}</button>`
                                 : `<span class="cd-info-value cd-muted">---</span>`}
                             <span class="cd-info-label">Mail</span>
                         </div>
@@ -505,28 +571,28 @@ async function openClientDetailModal(clientCode) {
                 <div class="cd-action-rail app-corp-rail">
                     ${window.renderCorpActionBtn({
                         type: 'maps',
-                        onclick: hasMapsTarget ? `openClientMapsRoute('${safeLat}', '${safeLng}', '${safeMapsQuery}')` : '',
+                        onclick: hasMapsTarget ? `openClientMapsRoute(${JSON.stringify(rawLat)}, ${JSON.stringify(rawLng)}, ${JSON.stringify(mapsFallbackQuery)})` : '',
                         label: 'Cómo llegar',
                         title: 'Cómo llegar en Google Maps',
                         disabled: !hasMapsTarget
                     })}
                     ${window.renderCorpActionBtn({
                         type: 'phone',
-                        onclick: primaryCallPhone ? `window.location.href='tel:${primaryCallPhone}'` : '',
+                        onclick: primaryCallPhone ? `window.location.href=${JSON.stringify('tel:' + primaryCallPhone)}` : '',
                         label: 'Llamar',
                         title: 'Llamar por teléfono',
                         disabled: !primaryCallPhone
                     })}
                     ${window.renderCorpActionBtn({
                         type: 'whatsapp',
-                        onclick: primaryCallPhone ? `window.openAppWhatsApp('${primaryCallPhone}')` : '',
+                        onclick: primaryWaPhone ? `window.openAppWhatsApp(${JSON.stringify(primaryWaPhone)})` : '',
                         label: 'Whatsapp',
                         title: 'Abrir Whatsapp',
-                        disabled: !primaryCallPhone
+                        disabled: !primaryWaPhone
                     })}
                     ${window.renderCorpActionBtn({
                         type: 'mail',
-                        onclick: cleanEmail ? `window.openAppEmail('${safeEmailArg}')` : '',
+                        onclick: cleanEmail ? `window.openAppEmail(${JSON.stringify(cleanEmail)})` : '',
                         label: 'Mail',
                         title: 'Abrir Mail',
                         disabled: !cleanEmail
@@ -556,7 +622,7 @@ async function openClientDetailModal(clientCode) {
 
             <!-- BOTONES PRINCIPALES -->
             <div class="cd-primary-actions">
-                <button type="button" class="cd-btn-new-order" onclick="window.openNewOrderForClient('${safeCode}')">
+                <button type="button" class="cd-btn-new-order" onclick="window.openNewOrderForClient(${codeJsAttr})">
                     <span class="material-icons-round">add_shopping_cart</span>
                     <span>Nuevo pedido</span>
                 </button>
@@ -598,7 +664,7 @@ async function openClientDetailModal(clientCode) {
                     <input type="date" id="clientVisitAlertDateInput" class="cd-visit-date-input" onchange="syncQuickVisitOffsetHighlight()">
                 </div>
 
-                <button type="button" class="pro-btn-confirm-visit" onclick="confirmClientVisitCheckIn('${safeCode}')">
+                <button type="button" class="pro-btn-confirm-visit" onclick="confirmClientVisitCheckIn(${codeJsAttr})">
                     <span class="material-icons-round">check_circle</span>
                     <span>Guardar Visita de Hoy</span>
                 </button>
@@ -623,11 +689,11 @@ async function openClientDetailModal(clientCode) {
                               data-saved-notes="${escapeClientHtml(client.notes || '')}"
                               placeholder="Escribe o dicta notas fijas (ej. solo recibe por las mañanas...)">${escapeClientHtml(client.notes || '')}</textarea>
                     <div class="cd-notes-toolbar">
-                        <button type="button" class="cd-notes-mic-btn" onclick="window.toggleVoiceDictation('clientQuickNotesInput', this, () => saveQuickClientNotes('${safeCode}', true, 'bottom'))" title="Dictar nota por voz">
+                        <button type="button" class="cd-notes-mic-btn" onclick="window.toggleVoiceDictation('clientQuickNotesInput', this, () => saveQuickClientNotes(${codeJsAttr}, true, 'bottom'))" title="Dictar nota por voz">
                             <span class="material-icons-round">mic</span>
                             <span>Dictar</span>
                         </button>
-                        <button type="button" id="btnSaveQuickNotes" class="cd-notes-save-btn" onclick="saveQuickClientNotes('${safeCode}', false, 'bottom')">
+                        <button type="button" id="btnSaveQuickNotes" class="cd-notes-save-btn" onclick="saveQuickClientNotes(${codeJsAttr}, false, 'bottom')">
                             Guardar
                         </button>
                     </div>
@@ -636,10 +702,10 @@ async function openClientDetailModal(clientCode) {
             </div>
         </div>
 
-        <!-- PIE FIJO: EDITAR / BORRAR / CERRAR -->
+        <!-- PIE FIJO: BORRAR (izq) / EDITAR / CERRAR (der) -->
         <div class="cd-footer">
-            <button type="button" class="cd-footer-btn cd-footer-edit" onclick="openNewClientModal('${safeCode}')">Editar</button>
-            <button type="button" class="cd-footer-btn cd-footer-delete" onclick="handleDeleteClient('${safeCode}')">Borrar</button>
+            <button type="button" class="cd-footer-btn cd-footer-delete" onclick="handleDeleteClient(${codeJsAttr})">Borrar</button>
+            <button type="button" class="cd-footer-btn cd-footer-edit" onclick="openNewClientModal(${codeJsAttr})">Editar</button>
             <button type="button" class="cd-footer-btn cd-footer-close" onclick="closeClientDetailModal()">Cerrar</button>
         </div>
     `;
@@ -653,52 +719,58 @@ function closeClientDetailModal() {
     document.body.classList.remove('no-scroll');
 }
 
-function openNewClientModal(code = null) {
+async function openNewClientModal(code = null) {
     injectClientModals();
     const modal = document.getElementById('newClientModal');
     const detailModal = document.getElementById('clientDetailModal');
-    
-    // Forzar que el modal de edición esté por encima del de detalle
-    if (detailModal) detailModal.style.zIndex = '1050';
-    modal.style.zIndex = '1100';
+    const isDetailOpen = Boolean(detailModal && detailModal.classList.contains('open'));
+
+    // Mantener #clientDetailModal en el z-index CSS (2000) y elevar #newClientModal a 2500 si está encima
+    if (detailModal) detailModal.style.zIndex = '';
+    modal.style.zIndex = isDetailOpen ? '2500' : '';
 
     const form = document.getElementById('newClientForm');
     form.reset();
-    
+    delete form.dataset.originalCode;
+
     if (code) {
-        dataManager.getClientByCode(code).then(client => {
-            if (!client) return;
-            form.dataset.isEdit = 'true';
-            form.dataset.originalCode = code;
-            document.getElementById('ncCode').value = client.code;
-            document.getElementById('ncName').value = client.name;
-            document.getElementById('ncNIF').value = client.nif || '';
-            document.getElementById('ncPhone').value = client.phone || '';
-            document.getElementById('ncPhone2').value = client.phone2 || '';
-            document.getElementById('ncEmail').value = client.email || '';
-            document.getElementById('ncLocation').value = client.location || '';
-            document.getElementById('ncProvince').value = client.province || '';
-            document.getElementById('ncCP').value = client.cp || '';
-            document.getElementById('ncAddress').value = client.address || '';
-            document.getElementById('ncContact').value = client.contact || '';
-            document.getElementById('ncSchedule').value = client.schedule || '';
-            const notesEl = document.getElementById('ncNotes');
-            if (notesEl) notesEl.value = client.notes || '';
-            document.getElementById('ncLat').value = client.lat || '';
-            document.getElementById('ncLng').value = client.lng || '';
-            modal.querySelector('h2').textContent = 'Editar Cliente';
-            if (window.enhanceClearableInputs) window.enhanceClearableInputs(modal);
-        });
+        const client = await dataManager.getClientByCode(code);
+        if (!client) {
+            alert('Cliente no encontrado');
+            return;
+        }
+        form.dataset.isEdit = 'true';
+        form.dataset.originalCode = code;
+        document.getElementById('ncCode').value = client.code;
+        document.getElementById('ncName').value = client.name;
+        document.getElementById('ncNIF').value = client.nif || '';
+        document.getElementById('ncPhone').value = client.phone || '';
+        document.getElementById('ncPhone2').value = client.phone2 || '';
+        document.getElementById('ncEmail').value = client.email || '';
+        document.getElementById('ncLocation').value = client.location || '';
+        document.getElementById('ncProvince').value = client.province || '';
+        document.getElementById('ncCP').value = client.cp || '';
+        document.getElementById('ncAddress').value = client.address || '';
+        document.getElementById('ncContact').value = client.contact || '';
+        document.getElementById('ncSchedule').value = client.schedule || '';
+        const notesEl = document.getElementById('ncNotes');
+        if (notesEl) notesEl.value = client.notes || '';
+        document.getElementById('ncLat').value = client.lat || '';
+        document.getElementById('ncLng').value = client.lng || '';
+        modal.querySelector('h2').textContent = 'Editar Cliente';
     } else {
         form.dataset.isEdit = 'false';
         modal.querySelector('h2').textContent = 'Nuevo Cliente';
-        if (window.enhanceClearableInputs) window.enhanceClearableInputs(modal);
     }
-    
+
+    if (typeof window.initClearableInputs === 'function') window.initClearableInputs(modal);
+    else if (typeof window.enhanceClearableInputs === 'function') window.enhanceClearableInputs(modal);
+
     modal.classList.add('open');
     setTimeout(() => {
-        document.getElementById('ncCode').focus();
-    }, 300);
+        const codeInput = document.getElementById('ncCode');
+        if (codeInput) codeInput.focus();
+    }, 150);
 }
 
 async function saveNewClient() {
@@ -746,7 +818,7 @@ async function saveNewClient() {
             }
             document.getElementById('newClientModal').classList.remove('open');
             closeClientDetailModal();
-            renderClientes();
+            refreshOriginViewAfterClientChange();
         } else alert("Error: " + res.message);
     } catch (e) {
         alert("Error de conexión al guardar el cliente: " + e.message);
@@ -761,14 +833,25 @@ async function handleClientImport(input) {
     try {
         const res = await dataManager.importClientsFromExcel(input.files[0]);
         if (res.success) {
+            let driveSynced = false;
+            let driveError = '';
             const scriptUrl = getClientScriptUrl();
             if (scriptUrl) {
-                const syncRes = await dataManager.syncAllClientsToDriveExcel(scriptUrl, 'Clientes_CON_COORDENADAS.xlsx');
-                if (syncRes && syncRes.success) {
-                    await dataManager.clearPendingClientOps();
+                try {
+                    const syncRes = await dataManager.syncAllClientsToDriveExcel(scriptUrl, 'Clientes_CON_COORDENADAS.xlsx');
+                    if (syncRes && syncRes.success) {
+                        await dataManager.clearPendingClientOps();
+                        driveSynced = true;
+                    } else {
+                        driveError = (syncRes && syncRes.message) ? syncRes.message : 'Sin respuesta de Drive';
+                    }
+                } catch (syncErr) {
+                    driveError = syncErr.message || 'Error de conexión con Drive';
                 }
             }
-            let msg = `Importados ${res.count} clientes y sincronizados con la carpeta "Copias seguridad App Gestión" en Drive.`;
+            let msg = driveSynced
+                ? `Importados ${res.count} clientes y sincronizados con la carpeta "Copias seguridad App Gestión" en Drive.`
+                : `Importados ${res.count} clientes en el móvil.${scriptUrl ? `\n\n⚠️ No se pudo sincronizar con Drive (${driveError}).` : ''}`;
             if (res.protectedPending > 0) {
                 msg += `\n\n🛡️ Se han respetado ${res.protectedPending} cambio(s) hecho(s) sin cobertura en el móvil.`;
             }
@@ -793,10 +876,11 @@ async function handleFlushPendingClients(btn) {
     try {
         const scriptUrl = getClientScriptUrl();
         const res = await dataManager.flushPendingClientSync(scriptUrl, 'Clientes_CON_COORDENADAS.xlsx');
-        if (res.success && res.flushed > 0) {
-            alert(`✅ ¡Sincronización completada! Se han subido los ${res.flushed} cambio(s) pendientes a Google Drive.`);
+        const syncedCount = res ? (res.flushed || res.synced || 0) : 0;
+        if (res && res.success && syncedCount > 0) {
+            alert(`✅ ¡Sincronización completada! Se han subido los ${syncedCount} cambio(s) pendientes a Google Drive.`);
             renderClientes();
-        } else if (res.pendingCount > 0) {
+        } else if (res && res.pendingCount > 0) {
             alert(`⚠️ Aún no hay suficiente cobertura para conectar con Drive (${res.message || 'Sin respuesta'}). Tus cambios siguen guardados y protegidos en el móvil.`);
         } else {
             renderClientes();
@@ -817,11 +901,15 @@ window.onClientSyncQueueUpdated = function(remainingCount) {
     }
 };
 
-async function handleDriveImport() {
-    const btn = event.target.closest('button');
-    const originalText = btn.innerHTML;
-    btn.innerHTML = '<span class="material-icons-round animate-spin">sync</span>';
-    btn.disabled = true;
+async function handleDriveImport(btnEl = null) {
+    const btn = (btnEl && btnEl.closest)
+        ? btnEl.closest('button')
+        : (typeof event !== 'undefined' && event?.target?.closest ? event.target.closest('button') : null);
+    const originalText = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.innerHTML = '<span class="material-icons-round animate-spin">sync</span>';
+        btn.disabled = true;
+    }
 
     try {
         const scriptUrl = getClientScriptUrl();
@@ -851,12 +939,14 @@ async function handleDriveImport() {
     } catch (e) {
         alert("Error de conexión");
     } finally {
-        btn.innerHTML = originalText;
-        btn.disabled = false;
+        if (btn) {
+            btn.innerHTML = originalText;
+            btn.disabled = false;
+        }
     }
 }
 
-async function handleDriveExportClients() {
+async function handleDriveExportClients(btnEl = null) {
     const currentClients = await dataManager.getClients();
     if (currentClients.length === 0) {
         return alert("No tienes clientes en la aplicación para subir a Drive.");
@@ -865,10 +955,14 @@ async function handleDriveExportClients() {
         return;
     }
 
-    const btn = event.target.closest('button');
-    const originalText = btn.innerHTML;
-    btn.innerHTML = '<span class="material-icons-round animate-spin">sync</span>';
-    btn.disabled = true;
+    const btn = (btnEl && btnEl.closest)
+        ? btnEl.closest('button')
+        : (typeof event !== 'undefined' && event?.target?.closest ? event.target.closest('button') : null);
+    const originalText = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.innerHTML = '<span class="material-icons-round animate-spin">sync</span>';
+        btn.disabled = true;
+    }
 
     try {
         const scriptUrl = getClientScriptUrl();
@@ -883,8 +977,10 @@ async function handleDriveExportClients() {
     } catch (e) {
         alert("Error de conexión: " + e.message);
     } finally {
-        btn.innerHTML = originalText;
-        btn.disabled = false;
+        if (btn) {
+            btn.innerHTML = originalText;
+            btn.disabled = false;
+        }
     }
 }
 
@@ -900,7 +996,7 @@ async function handleDeleteClient(code) {
                 alert("Cliente eliminado");
             }
             closeClientDetailModal();
-            renderClientes();
+            refreshOriginViewAfterClientChange();
         } else alert("Error: " + res.message);
     } catch (e) {
         alert("Error de conexión: " + e.message);
@@ -912,7 +1008,7 @@ function injectClientModals() {
     
     const html = `
     <div id="newClientModal" class="modal-overlay">
-        <div class="modal-content" style="max-width: 560px !important; width: 95% !important; height: 92vh; max-height: 92vh; padding: 0; overflow: hidden; margin: auto; border-radius: 24px; display: flex; flex-direction: column;">
+        <div class="modal-content" style="max-width: 560px !important; width: 95% !important; max-height: 92dvh; padding: 0; overflow: hidden; margin: auto; border-radius: 24px; display: flex; flex-direction: column;">
             <div style="display: flex; flex-direction: column; height: 100%; min-height: 0; width: 100%; overflow: hidden;">
                 
                 <div class="pro-modal-header" style="flex-direction: row; align-items: center; justify-content: space-between; padding: 1.15rem 1.35rem; flex-shrink: 0;">
@@ -1065,7 +1161,7 @@ function injectClientModals() {
     </div>
     
     <div id="clientDetailModal" class="modal-overlay">
-        <div class="modal-content" style="height: 92vh; max-height: 92vh; max-width: 540px !important; width: 96% !important; margin: auto; padding: 0; border-radius: 24px; overflow: hidden; display: flex; flex-direction: column;">
+        <div class="modal-content" style="max-height: 92dvh; max-width: 540px !important; width: 96% !important; margin: auto; padding: 0; border-radius: 24px; overflow: hidden; display: flex; flex-direction: column;">
             <div id="modal-client-content" style="display: flex; flex-direction: column; flex: 1 1 auto; height: 100%; min-height: 0; overflow: hidden;"></div>
         </div>
     </div>
@@ -1178,12 +1274,13 @@ async function confirmClientVisitCheckIn(clientCode) {
 }
 
 async function quickCheckInVisit(clientCode) {
+    if (typeof window.openIdeasQuickVisitModal === 'function') {
+        return window.openIdeasQuickVisitModal(clientCode, null);
+    }
     const client = await dataManager.getClientByCode(clientCode);
     if (!client) return alert('Cliente no encontrado');
-    const note = prompt(`👁️ Registrar visita de hoy a "${client.name}" (Sin pedido).\n\nNota rápida opcional (o déjalo en blanco):`, client.lastVisitNote || '');
-    if (note === null) return; // Cancelado
-    const res = await dataManager.recordClientVisit(clientCode, note);
-    if (res.success) {
+    const res = await dataManager.recordClientVisit(clientCode, '');
+    if (res && res.success) {
         if (window.showToast) {
             window.showToast(`👁️ Visita registrada: ${client.name}`);
         } else {
@@ -1288,6 +1385,7 @@ async function saveQuickClientNotes(clientCode, isAutoFromVoice = false, source 
 window.renderClientes = renderClientes;
 window.filterClients = filterClients;
 window.clearClientSearch = clearClientSearch;
+window.showMoreClients = showMoreClients;
 window.openClientDetailModal = openClientDetailModal;
 window.closeClientDetailModal = closeClientDetailModal;
 window.openNewClientModal = openNewClientModal;

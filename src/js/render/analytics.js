@@ -2,6 +2,56 @@
  * Lógica de Vistas Analíticas, Reportes y Objetivos
  */
 
+function _escapeAnalyticsHtml(str) {
+    if (typeof window.escapeHtml === 'function') return window.escapeHtml(str);
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function _parseAnalyticsNumber(val) {
+    if (typeof window.parseIntegerEuro === 'function') {
+        const n = window.parseIntegerEuro(val);
+        return Number.isFinite(n) ? n : 0;
+    }
+    if (typeof val === 'number') return Number.isFinite(val) ? Math.round(val) : 0;
+    let s = String(val ?? '').trim().replace(/[^\d.,-]/g, '');
+    if (!s) return 0;
+    s = s.replace(/\./g, '').replace(',', '.');
+    const n = parseFloat(s);
+    return Number.isFinite(n) ? Math.round(n) : 0;
+}
+
+function formatInputPlainNumber(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num) || num === 0) return '0';
+    return String(Math.round(num));
+}
+
+function _parseAnalyticsLocalDate(rawVal) {
+    if (!rawVal) return null;
+    if (rawVal instanceof Date) {
+        return Number.isNaN(rawVal.getTime())
+            ? null
+            : new Date(rawVal.getFullYear(), rawVal.getMonth(), rawVal.getDate());
+    }
+    const raw = String(rawVal).trim();
+    if (!raw) return null;
+    const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) {
+        return new Date(parseInt(isoMatch[1], 10), parseInt(isoMatch[2], 10) - 1, parseInt(isoMatch[3], 10));
+    }
+    const esMatch = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (esMatch) {
+        return new Date(parseInt(esMatch[3], 10), parseInt(esMatch[2], 10) - 1, parseInt(esMatch[1], 10));
+    }
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
 // --- TOTALES ---
 async function renderTotales(isBack = false) {
     if (typeof updateHistoryState === 'function') updateHistoryState('totales', isBack);
@@ -18,29 +68,41 @@ async function renderTotales(isBack = false) {
     const salesThisYear = history[currentYear] || Array(12).fill(0);
     const facturacionReal = salesThisYear.reduce((a, b) => a + b, 0);
     
-    // Objetivos
-    const goals = await dataManager.getDetailedGoals();
-    const goal3 = goals.data3.reduce((a, b) => a + b, 0);
-    const goal4 = goals.data4.reduce((a, b) => a + b, 0);
-    const goal5 = goals.data5.reduce((a, b) => a + b, 0);
+    // Objetivos (del año actual explícito)
+    const goals = await dataManager.getDetailedGoals(currentYear);
+    const goal3 = (goals.data3 || []).reduce((a, b) => a + (parseFloat(b) || 0), 0);
+    const goal4 = (goals.data4 || []).reduce((a, b) => a + (parseFloat(b) || 0), 0);
+    const goal5 = (goals.data5 || []).reduce((a, b) => a + (parseFloat(b) || 0), 0);
     
-    let target = goal3, label = "3%", activeGoal = 3;
-    if (facturacionReal >= goal3) { target = goal4; label = "4%"; activeGoal = 4; }
-    if (facturacionReal >= goal4) { target = goal5; label = "5%"; activeGoal = 5; }
+    let target = 0, label = "3%";
+    if (goal3 > 0 && facturacionReal < goal3) {
+        target = goal3; label = "3%";
+    } else if (goal4 > 0 && (goal3 <= 0 || facturacionReal >= goal3) && facturacionReal < goal4) {
+        target = goal4; label = "4%";
+    } else if (goal5 > 0) {
+        target = goal5; label = "5%";
+    } else if (goal4 > 0) {
+        target = goal4; label = "4%";
+    } else if (goal3 > 0) {
+        target = goal3; label = "3%";
+    }
     
-    const progress = target > 0 ? Math.min(100, (facturacionReal / target) * 100).toFixed(1) : 0;
-    const missing = Math.max(0, target - facturacionReal);
+    const progress = target > 0 ? Math.min(100, (facturacionReal / target) * 100).toFixed(1) : '0';
+    const missing = target > 0 ? Math.max(0, target - facturacionReal) : 0;
 
     // --- CÁLCULOS ESTADÍSTICAS GENERALES ---
     const ordersThisYear = orders.filter(o => getYearFromDate(o.dateISO || o.date) === currentYear);
-    const relevantOrders = ordersThisYear.filter(o => (o.amount !== undefined ? o.amount : o["Importe"] || 0) > 0);
+    const relevantOrders = ordersThisYear.filter(o => (parseFloat(o.amount !== undefined ? o.amount : o["Importe"]) || 0) > 0);
     
     const totalPedidosCount = relevantOrders.length;
+    const totalPedidosAmount = relevantOrders.reduce((sum, o) => {
+        return sum + (parseFloat(o.amount !== undefined ? o.amount : o["Importe"]) || 0);
+    }, 0);
     const clientsWithPurchaseCount = new Set(relevantOrders.map(o => {
         const c = dataManager.resolveClientForOrder(o, lookup);
         return c ? `code_${c.code}` : `shop_${normalizeTextKey(o.shop || o["Cliente"])}`;
     })).size;
-    const averageInvoice = totalPedidosCount > 0 ? (facturacionReal / totalPedidosCount) : 0;
+    const averageOrderAmount = totalPedidosCount > 0 ? (totalPedidosAmount / totalPedidosCount) : 0;
     
     // Clientes Nuevos
     // Clave de deduplicación: si el pedido tiene nombre de tienda placeholder temporal,
@@ -71,12 +133,23 @@ async function renderTotales(isBack = false) {
     ordersThisYear.forEach(o => {
         const c = dataManager.resolveClientForOrder(o, lookup);
         if (c && c.province) {
-            let p = c.province.trim().toUpperCase();
-            if (p === 'LEON') p = 'LEÓN';
-            if (p === 'LUGO') p = 'GALICIA';
-            if (p === 'PALENCIA') p = 'LEÓN';
+            const rawProv = normalizeTextKey(c.province).toUpperCase();
+            let p = rawProv;
+            if (rawProv === 'LEON' || rawProv === 'PALENCIA') p = 'LEÓN';
+            else if (
+                rawProv === 'LUGO' ||
+                rawProv === 'GALICIA' ||
+                rawProv === 'A CORUNA' ||
+                rawProv === 'CORUNA' ||
+                rawProv === 'LA CORUNA' ||
+                rawProv === 'OURENSE' ||
+                rawProv === 'ORENSE' ||
+                rawProv === 'PONTEVEDRA'
+            ) {
+                p = 'GALICIA';
+            }
             if (statsProv[p]) {
-                const amt = o.amount !== undefined ? o.amount : o["Importe"] || 0;
+                const amt = parseFloat(o.amount !== undefined ? o.amount : o["Importe"]) || 0;
                 statsProv[p].amount += amt;
                 if (amt > 0) {
                     statsProv[p].orders++;
@@ -103,10 +176,10 @@ async function renderTotales(isBack = false) {
             
             <div class="goal-details">
                 <div class="flex justify-between items-center mb-1">
-                    <p class="missing-text">Faltan ${formatCurrency(Math.round(missing))} para el Objetivo ${label}</p>
+                    <p class="missing-text">${target > 0 ? `Faltan ${formatCurrency(Math.round(missing))} para el Objetivo ${label}` : 'Sin objetivos anuales configurados'}</p>
                     <span class="percentage-badge">${progress}%</span>
                 </div>
-                <p class="meta-label">META ${label}: ${formatCurrency(Math.round(target))}</p>
+                <p class="meta-label">${target > 0 ? `META ${label}: ${formatCurrency(Math.round(target))}` : 'META: —'}</p>
                 <div class="progress-bar-container">
                     <div class="progress-bar-fill" style="width: ${progress}%"></div>
                 </div>
@@ -150,8 +223,8 @@ async function renderTotales(isBack = false) {
                 <p class="metric-value-line text-blue-value">${totalPedidosCount} <span class="unit">pedidos</span></p>
             </div>
             <div class="metric-card">
-                <p class="metric-label">IMPORTE MEDIO FACTURADO</p>
-                <p class="metric-value-line text-purple-value">${formatCurrency(Math.round(averageInvoice))}</p>
+                <p class="metric-label">IMPORTE MEDIO / PEDIDO</p>
+                <p class="metric-value-line text-purple-value">${formatCurrency(Math.round(averageOrderAmount))}</p>
             </div>
         </div>
     `;
@@ -165,18 +238,12 @@ async function renderTotales(isBack = false) {
 let _alertsFilterMode = 'all'; // 'all' | 'overdue' | 'ok'
 
 function _escapeAlertHtml(val) {
-    return String(val ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+    return _escapeAnalyticsHtml(val);
 }
 
-function _formatAlertShortDate(dateISO) {
-    if (!dateISO) return '--/--/--';
-    const d = new Date(dateISO);
-    if (Number.isNaN(d.getTime())) return '--/--/--';
+function _formatAlertShortDate(dateVal) {
+    const d = _parseAnalyticsLocalDate(dateVal);
+    if (!d) return '--/--/--';
     return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`;
 }
 
@@ -188,16 +255,26 @@ async function renderAlertas(isBack = false) {
     const orders = await dataManager.getOrders();
     const clients = await dataManager.getClients();
     const lookup = dataManager.buildClientLookup(clients);
-    const currentYear = new Date().getFullYear();
+    const now = new Date();
+    const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const currentYear = todayLocal.getFullYear();
     
     const lastPurchase = {};
     orders.forEach(o => {
-        if (new Date(o.dateISO).getFullYear() !== currentYear) return;
+        const rawDate = o.dateISO || o.date;
+        if (!rawDate) return;
+        if (getYearFromDate(rawDate) !== currentYear) return;
+        const orderDate = _parseAnalyticsLocalDate(rawDate);
+        if (!orderDate || orderDate > todayLocal) return;
+
         const c = dataManager.resolveClientForOrder(o, lookup);
         const key = c ? `code_${c.code}` : `shop_${normalizeTextKey(o.shop)}`;
-        if (!lastPurchase[key] || o.dateISO >= lastPurchase[key].dateISO) {
+        const orderTime = orderDate.getTime();
+        if (!lastPurchase[key] || orderTime >= lastPurchase[key].orderTime) {
             lastPurchase[key] = {
-                dateISO: o.dateISO,
+                dateISO: rawDate,
+                orderDate,
+                orderTime,
                 amount: parseFloat(o.amount) || 0,
                 client: c,
                 fallbackShop: o.shop
@@ -205,10 +282,8 @@ async function renderAlertas(isBack = false) {
         }
     });
 
-    const now = new Date();
     const entries = Object.values(lastPurchase).map(item => {
-        const d = new Date(item.dateISO);
-        const days = Math.ceil(Math.abs(now - d) / (1000 * 60 * 60 * 24));
+        const days = Math.max(0, Math.floor((todayLocal - item.orderDate) / (1000 * 60 * 60 * 24)));
         const c = item.client;
         const primaryPhone = c ? (c.phone || c.phone2 || '') : '';
         return {
@@ -234,7 +309,6 @@ async function renderAlertas(isBack = false) {
             <span class="material-icons-round pro-search-icon">search</span>
             <input type="text" id="alertSearchInput" class="pro-search-input" placeholder="Buscar por tienda, población o provincia..." 
                    oninput="filterAlerts()"
-                   onkeyup="filterAlerts()"
                    onkeydown="if(event.key==='Enter') this.blur()">
             <div class="pro-search-actions">
                 <button type="button" id="clearAlertSearchBtn" class="pro-search-clear-btn" 
@@ -276,18 +350,22 @@ async function renderAlertas(isBack = false) {
             const isDanger = e.days > 45;
             const statusKey = isDanger ? 'overdue' : 'ok';
             const searchData = _escapeAlertHtml(`${e.shop} ${e.location} ${e.province}`.toLowerCase());
-            const cleanCallPhone = String(e.phone || '').replace(/\s+/g, '');
-            const cleanWaPhone = String(e.phone || '').replace(/[^0-9]/g, '');
-            const hasPhone = cleanCallPhone.length > 0;
+            const rawPhone = String(e.phone || '');
+            const cleanCallPhone = rawPhone.replace(/[^\d+]/g, '');
+            const cleanWaPhone = rawPhone.replace(/\D/g, '');
+            const hasPhone = /\d{6,}/.test(cleanWaPhone);
             const lastDateStr = _formatAlertShortDate(e.lastDateISO);
             const lastAmountStr = e.lastAmount > 0 ? ` · ${formatCurrency(Math.round(e.lastAmount))}` : '';
-            const safeCodeArg = e.code ? String(e.code).replace(/'/g, "\\'") : '';
+            const hasClientCode = e.code !== null && e.code !== undefined && String(e.code).trim() !== '';
+            const codeAttr = hasClientCode
+                ? `data-client-code="${_escapeAlertHtml(String(e.code))}" onclick="openClientDetailModal(this.dataset.clientCode)"`
+                : '';
 
             contentHtml += `
                 <div class="alert-card ${isDanger ? 'red-theme' : 'green-theme'}" 
                      data-status="${statusKey}"
                      data-search="${searchData}"
-                     onclick="${safeCodeArg ? `openClientDetailModal('${safeCodeArg}')` : ''}">
+                     ${codeAttr}>
                     
                     <div class="alert-card-info">
                         <div class="alert-card-top">
@@ -302,7 +380,7 @@ async function renderAlertas(isBack = false) {
                         <div class="alert-card-status-row">
                             <span class="alert-card-badge">
                                 <span class="alert-status-dot"></span>
-                                ${isDanger ? `Hace ${e.days} días (+45d)` : `Al día · Hace ${e.days} días`}
+                                ${isDanger ? `Hace ${e.days} días (+45d)` : (e.days === 0 ? 'Al día · Hoy' : `Al día · Hace ${e.days} días`)}
                             </span>
                         </div>
                     </div>
@@ -310,7 +388,7 @@ async function renderAlertas(isBack = false) {
                     <div class="alert-card-actions">
                         ${window.renderCorpActionBtn({
                             type: 'phone',
-                            onclick: hasPhone ? `window.location.href='tel:${cleanCallPhone}'` : '',
+                            onclick: hasPhone ? `window.location.href=${JSON.stringify('tel:' + cleanCallPhone)}` : '',
                             label: 'Llamar',
                             title: hasPhone ? 'Llamar' : 'Sin teléfono',
                             disabled: !hasPhone,
@@ -319,7 +397,7 @@ async function renderAlertas(isBack = false) {
                         })}
                         ${window.renderCorpActionBtn({
                             type: 'whatsapp',
-                            onclick: hasPhone ? `window.openAppWhatsApp('${cleanWaPhone}')` : '',
+                            onclick: hasPhone ? `window.openAppWhatsApp(${JSON.stringify(cleanWaPhone)})` : '',
                             label: 'Whatsapp',
                             title: hasPhone ? 'Whatsapp' : 'Sin teléfono',
                             disabled: !hasPhone,
@@ -408,8 +486,8 @@ function getMonthlyOrderTotals(allOrders = []) {
     allOrders.forEach(o => {
         const rawDate = o.dateISO || o.date;
         if (!rawDate) return;
-        const d = new Date(rawDate);
-        if (Number.isNaN(d.getTime())) return;
+        const d = _parseAnalyticsLocalDate(rawDate);
+        if (!d) return;
         const y = d.getFullYear();
         const m = d.getMonth();
         if (!totals[y]) totals[y] = Array(12).fill(0);
@@ -426,9 +504,9 @@ function getCommissionTierInfo(value, goals, monthIdx) {
 
     let pct = 2;
     let tierKey = 't2';
-    if (value >= g5) { pct = 5; tierKey = 't5'; }
-    else if (value >= g4) { pct = 4; tierKey = 't4'; }
-    else if (value >= g3) { pct = 3; tierKey = 't3'; }
+    if (g5 > 0 && value >= g5) { pct = 5; tierKey = 't5'; }
+    else if (g4 > 0 && value >= g4) { pct = 4; tierKey = 't4'; }
+    else if (g3 > 0 && value >= g3) { pct = 3; tierKey = 't3'; }
 
     const rawProgress = g5 > 0 ? Math.round((value / g5) * 100) : 0;
     return {
@@ -448,9 +526,9 @@ function getAnnualCommissionTier(totalFacturado, goals) {
     const sum4 = (goals.data4 || []).reduce((a, b) => a + (parseFloat(b) || 0), 0);
     const sum5 = (goals.data5 || []).reduce((a, b) => a + (parseFloat(b) || 0), 0);
 
-    if (totalFacturado >= sum5) return { pct: 5, tierKey: 't5', sum3, sum4, sum5 };
-    if (totalFacturado >= sum4) return { pct: 4, tierKey: 't4', sum3, sum4, sum5 };
-    if (totalFacturado >= sum3) return { pct: 3, tierKey: 't3', sum3, sum4, sum5 };
+    if (sum5 > 0 && totalFacturado >= sum5) return { pct: 5, tierKey: 't5', sum3, sum4, sum5 };
+    if (sum4 > 0 && totalFacturado >= sum4) return { pct: 4, tierKey: 't4', sum3, sum4, sum5 };
+    if (sum3 > 0 && totalFacturado >= sum3) return { pct: 3, tierKey: 't3', sum3, sum4, sum5 };
     return { pct: 2, tierKey: 't2', sum3, sum4, sum5 };
 }
 
@@ -557,7 +635,7 @@ async function openAnalyticsEditModal(mode, year, monthIdx) {
 
     const monthName = ANA_MONTHS[monthIdx];
     const modeLabel = mode === 'sales' ? 'Ventas Mensuales' : 'Facturación Real';
-    const inputDisplay = currentVal > 0 ? anaFormatNoSymbol(currentVal) : '';
+    const inputDisplay = currentVal > 0 ? formatInputPlainNumber(currentVal) : '';
 
     let contextHtml = '';
     if (mode === 'sales') {
@@ -607,10 +685,11 @@ async function openAnalyticsEditModal(mode, year, monthIdx) {
                     <input type="text"
                            id="anaModalAmountInput"
                            class="ana-modal-input"
-                           inputmode="decimal"
+                           inputmode="numeric"
                            data-no-clear="true"
                            value="${inputDisplay}"
                            placeholder="0"
+                           onfocus="this.select()"
                            onkeydown="if(event.key==='Enter'){ event.preventDefault(); saveAnalyticsEditModal(); }">
                     <span class="ana-modal-euro">€</span>
                 </div>
@@ -637,7 +716,7 @@ function applyCalculatedOrderSales() {
     if (!_anaEditState) return;
     const input = document.getElementById('anaModalAmountInput');
     if (input) {
-        input.value = _anaEditState.calcVal > 0 ? anaFormatNoSymbol(_anaEditState.calcVal) : '0';
+        input.value = _anaEditState.calcVal > 0 ? formatInputPlainNumber(_anaEditState.calcVal) : '0';
         input.focus();
         input.select();
     }
@@ -742,9 +821,8 @@ async function renderVentas(isBack = false, preserveScrollLeft = null) {
 }
 
 async function handleSalesUpdate(year, monthIdx, value, preserveScrollLeft = null) {
-    const clean = (value ?? '').toString().replace(/\./g, '').replace(',', '.').trim();
-    const num = parseFloat(clean);
-    await dataManager.saveSalesHistory(year, monthIdx, Number.isNaN(num) ? 0 : num);
+    const num = _parseAnalyticsNumber(value);
+    await dataManager.saveSalesHistory(year, monthIdx, Number.isFinite(num) ? num : 0);
     renderVentas(false, preserveScrollLeft);
 }
 
@@ -840,12 +918,7 @@ async function renderMedias(isBack = false) {
 let _rankingState = null;
 
 function escapeRankingHtml(str) {
-    return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+    return _escapeAnalyticsHtml(str);
 }
 
 function getRankingOrderYear(order) {
@@ -1206,6 +1279,15 @@ async function renderObjetivos(isBack = false, selectedYear = null) {
                                 class="v7-obj-year-btn ${y === targetYear ? 'is-active' : ''}"
                                 onclick="renderObjetivos(true, ${y})">${y}</button>
                     `).join('')}
+                    ${targetYear !== currentYear ? `
+                        <button type="button"
+                                class="v7-obj-copy-btn"
+                                style="border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(14, 165, 233, 0.18); color: #e0f2fe; border-radius: 999px; padding: 4px 10px; font-size: 11px; font-weight: 800; white-space: nowrap; cursor: pointer; flex-shrink: 0;"
+                                onclick="copyGoalsFromPreviousYear(${targetYear})"
+                                title="Copiar objetivos desde ${targetYear - 1}">
+                            Copiar de ${targetYear - 1}
+                        </button>
+                    ` : ''}
                 </div>
             </div>
 
@@ -1223,13 +1305,13 @@ async function renderObjetivos(isBack = false, selectedYear = null) {
                     <div class="v7-obj-row">
                         <div class="v7-month-name">${m}</div>
                         <div class="v7-col-val">
-                            <input type="text" class="v7-input v7-val-3" value="${anaFormatNoSymbol(goals.data3[i])}" onfocus="this.select()" onchange="handleGoalUpdate(3, ${i}, this.value, ${targetYear})">
+                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-3" value="${formatInputPlainNumber(goals.data3[i])}" onfocus="this.select()" onchange="handleGoalUpdate(3, ${i}, this.value, ${targetYear}, this)">
                         </div>
                         <div class="v7-col-val">
-                            <input type="text" class="v7-input v7-val-4" value="${anaFormatNoSymbol(goals.data4[i])}" onfocus="this.select()" onchange="handleGoalUpdate(4, ${i}, this.value, ${targetYear})">
+                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-4" value="${formatInputPlainNumber(goals.data4[i])}" onfocus="this.select()" onchange="handleGoalUpdate(4, ${i}, this.value, ${targetYear}, this)">
                         </div>
                         <div class="v7-col-val">
-                            <input type="text" class="v7-input v7-val-5" value="${anaFormatNoSymbol(goals.data5[i])}" onfocus="this.select()" onchange="handleGoalUpdate(5, ${i}, this.value, ${targetYear})">
+                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-5" value="${formatInputPlainNumber(goals.data5[i])}" onfocus="this.select()" onchange="handleGoalUpdate(5, ${i}, this.value, ${targetYear}, this)">
                         </div>
                     </div>
                 `).join('')}
@@ -1238,9 +1320,9 @@ async function renderObjetivos(isBack = false, selectedYear = null) {
             <!-- FILA DE TOTALES ANUALES -->
             <div class="v7-obj-row total-row">
                 <div class="v7-total-label">TOTAL</div>
-                <div class="v7-total-val">${anaFormatNoSymbol(total3)}</div>
-                <div class="v7-total-val">${anaFormatNoSymbol(total4)}</div>
-                <div class="v7-total-val">${anaFormatNoSymbol(total5)}</div>
+                <div class="v7-total-val" id="v7Total3">${anaFormatNoSymbol(total3)}</div>
+                <div class="v7-total-val" id="v7Total4">${anaFormatNoSymbol(total4)}</div>
+                <div class="v7-total-val" id="v7Total5">${anaFormatNoSymbol(total5)}</div>
             </div>
         </div>
     </main>`;
@@ -1250,29 +1332,73 @@ async function renderObjetivos(isBack = false, selectedYear = null) {
     if (window.restoreScroll) window.restoreScroll();
 }
 
-async function handleGoalUpdate(level, monthIdx, value, year = null) {
-    const cleanValue = value.toString().replace(/\./g, '').replace(',', '.');
-    const num = parseFloat(cleanValue);
+async function handleGoalUpdate(level, monthIdx, value, year = null, inputEl = null) {
+    const parsed = _parseAnalyticsNumber(value);
+    const num = Number.isFinite(parsed) ? parsed : 0;
     const targetYear = year !== null && year !== undefined ? parseInt(year, 10) : (window._objSelectedYear || new Date().getFullYear());
 
-    await dataManager.updateGoal(level, monthIdx, Number.isNaN(num) ? 0 : num, targetYear);
-    renderObjetivos(true, targetYear);
+    if (inputEl) {
+        inputEl.value = formatInputPlainNumber(num);
+    }
+
+    await dataManager.updateGoal(level, monthIdx, num, targetYear);
+
+    const totalEl = document.getElementById(`v7Total${level}`);
+    if (totalEl) {
+        const inputs = document.querySelectorAll(`.v7-obj-body .v7-val-${level}`);
+        let sum = 0;
+        inputs.forEach(inp => {
+            sum += _parseAnalyticsNumber(inp.value);
+        });
+        totalEl.textContent = anaFormatNoSymbol(sum);
+    } else {
+        renderObjetivos(true, targetYear);
+    }
+}
+
+async function copyGoalsFromPreviousYear(targetYear) {
+    const year = parseInt(targetYear, 10);
+    if (Number.isNaN(year)) return;
+    const prevYear = year - 1;
+    if (!confirm(`¿Copiar los objetivos mensuales de ${prevYear} a ${year}?`)) return;
+
+    const prevGoals = (await dataManager.getGoalsForYear(prevYear)) || (await dataManager.getDetailedGoals(prevYear));
+    if (!prevGoals || !prevGoals.data3) {
+        alert(`No se encontraron objetivos guardados para ${prevYear}.`);
+        return;
+    }
+
+    await dataManager.saveGoals({
+        data3: [...(prevGoals.data3 || Array(12).fill(0))],
+        data4: [...(prevGoals.data4 || Array(12).fill(0))],
+        data5: [...(prevGoals.data5 || Array(12).fill(0))]
+    }, year);
+
+    if (window.showToast) {
+        window.showToast(`Objetivos copiados de ${prevYear} a ${year}`);
+    }
+    renderObjetivos(true, year);
 }
 
 // --- FACTURACIÓN REAL ---
 async function renderFactura(isBack = false, preserveScrollLeft = null) {
-    const history = await dataManager.getInvoiceHistory();
     const currentYear = new Date().getFullYear();
+    const [history, goalsHistory, currentGoals] = await Promise.all([
+        dataManager.getInvoiceHistory(),
+        dataManager.getGoalsHistory(),
+        dataManager.getDetailedGoals(currentYear)
+    ]);
     const years = getAnalyticsYears(history);
 
-    // Sincronizar snapshot del año actual con sus objetivos vigentes
-    const currentGoals = await dataManager.getDetailedGoals();
-    await dataManager.saveGoalsSnapshot(currentYear, currentGoals);
-
-    const goalsPerYear = {};
-    for (const y of years) {
-        goalsPerYear[y] = await dataManager.getGoalsForYear(y);
+    if (!goalsHistory || !goalsHistory[String(currentYear)]) {
+        await dataManager.saveGoalsSnapshot(currentYear, currentGoals);
     }
+
+    const goalResults = await Promise.all(years.map(y => dataManager.getGoalsForYear(y)));
+    const goalsPerYear = {};
+    years.forEach((y, idx) => {
+        goalsPerYear[y] = goalResults[idx];
+    });
 
     const annualTotals = {};
     years.forEach(y => {
@@ -1337,14 +1463,14 @@ async function renderFactura(isBack = false, preserveScrollLeft = null) {
 }
 
 async function handleFacturaUpdate(year, monthIdx, value, preserveScrollLeft = null) {
-    const cleanVal = (value ?? '').toString().replace(/\./g, '').replace(',', '.').trim();
-    const num = parseFloat(cleanVal);
-    await dataManager.saveInvoiceHistory(year, monthIdx, Number.isNaN(num) ? 0 : num);
+    const num = _parseAnalyticsNumber(value);
+    await dataManager.saveInvoiceHistory(year, monthIdx, Number.isFinite(num) ? num : 0);
     renderFactura(false, preserveScrollLeft);
 }
 
 window.renderObjetivos = renderObjetivos;
 window.handleGoalUpdate = handleGoalUpdate;
+window.copyGoalsFromPreviousYear = copyGoalsFromPreviousYear;
 window.renderFactura = renderFactura;
 window.handleFacturaUpdate = handleFacturaUpdate;
 window.openAnalyticsEditModal = openAnalyticsEditModal;
@@ -1354,18 +1480,23 @@ window.applyCalculatedOrderSales = applyCalculatedOrderSales;
 
 // --- COMISIONES ---
 async function renderComisiones(isBack = false) {
-    const history = await dataManager.getInvoiceHistory();
     const currentYear = new Date().getFullYear();
+    const [history, goalsHistory, currentGoals] = await Promise.all([
+        dataManager.getInvoiceHistory(),
+        dataManager.getGoalsHistory(),
+        dataManager.getDetailedGoals(currentYear)
+    ]);
     const years = getAnalyticsYears(history);
 
-    // Sincronizar snapshot del año en curso
-    const currentGoals = await dataManager.getDetailedGoals();
-    await dataManager.saveGoalsSnapshot(currentYear, currentGoals);
-
-    const goalsPerYear = {};
-    for (const y of years) {
-        goalsPerYear[y] = await dataManager.getGoalsForYear(y);
+    if (!goalsHistory || !goalsHistory[String(currentYear)]) {
+        await dataManager.saveGoalsSnapshot(currentYear, currentGoals);
     }
+
+    const goalResults = await Promise.all(years.map(y => dataManager.getGoalsForYear(y)));
+    const goalsPerYear = {};
+    years.forEach((y, idx) => {
+        goalsPerYear[y] = goalResults[idx];
+    });
 
     const annualCommissions = {};
     const annualFacturado = {};
@@ -1600,7 +1731,7 @@ async function openQuarterlyEditModal(year, qKey) {
         (parseFloat(invoices[startIdx + 2]) || 0);
 
     _quarterlyEditState = { year, qKey, quarterly };
-    const inputDisplay = currentTarget > 0 ? anaFormatNoSymbol(currentTarget) : '';
+    const inputDisplay = currentTarget > 0 ? formatInputPlainNumber(currentTarget) : '';
 
     modal.innerHTML = `
         <div class="ana-modal-card" role="dialog" aria-modal="true" aria-label="Editar objetivo trimestral">
@@ -1619,10 +1750,11 @@ async function openQuarterlyEditModal(year, qKey) {
                     <input type="text"
                            id="quarterlyModalInput"
                            class="ana-modal-input"
-                           inputmode="decimal"
+                           inputmode="numeric"
                            data-no-clear="true"
                            value="${inputDisplay}"
                            placeholder="0"
+                           onfocus="this.select()"
                            onkeydown="if(event.key==='Enter'){ event.preventDefault(); saveQuarterlyEditModal(); }">
                     <span class="ana-modal-euro">€</span>
                 </div>
@@ -1654,8 +1786,7 @@ async function saveQuarterlyEditModal() {
     if (!_quarterlyEditState) return;
     const { year, qKey, quarterly } = _quarterlyEditState;
     const input = document.getElementById('quarterlyModalInput');
-    const clean = (input ? input.value : '0').toString().replace(/\./g, '').replace(',', '.').trim();
-    const targetNum = parseFloat(clean);
+    const targetNum = _parseAnalyticsNumber(input ? input.value : '0');
 
     const updated = {
         q1: { target: (quarterly.q1 && parseFloat(quarterly.q1.target)) || 0 },
@@ -1663,7 +1794,7 @@ async function saveQuarterlyEditModal() {
         q3: { target: (quarterly.q3 && parseFloat(quarterly.q3.target)) || 0 },
         q4: { target: (quarterly.q4 && parseFloat(quarterly.q4.target)) || 0 }
     };
-    updated[qKey] = { target: Number.isNaN(targetNum) ? 0 : targetNum };
+    updated[qKey] = { target: Number.isFinite(targetNum) ? targetNum : 0 };
 
     closeAnalyticsEditModal();
     await dataManager.saveQuarterlyGoals(year, updated);

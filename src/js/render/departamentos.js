@@ -3,12 +3,23 @@
  */
 
 function escapeDeptHtml(str) {
+    if (typeof window.escapeHtml === 'function') return window.escapeHtml(str);
     return String(str ?? '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+}
+
+function _normDeptSearch(str) {
+    if (typeof window.normalizeTextKey === 'function') return window.normalizeTextKey(str);
+    return String(str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
 }
 
 function getDeptVisualTheme(dept) {
@@ -49,12 +60,15 @@ function parseDeptFunctionsList(raw) {
         .filter(item => item.length > 0 && item !== '...' && item !== '…');
 }
 
-function splitDeptDisplayTitle(rawName) {
+function splitDeptDisplayTitle(rawName, contactName = '') {
     const clean = String(rawName || '').trim();
-    // Si tiene formato "Nombre - Departamento" o similar y ya existe contactName, dejamos el nombre del depto limpio
+    const contact = _normDeptSearch(contactName);
     const idx = clean.indexOf(' - ');
-    if (idx > 0 && idx < clean.length - 3) {
-        return clean.slice(idx + 3).trim();
+    if (contact && idx > 0 && idx < clean.length - 3) {
+        const prefix = _normDeptSearch(clean.slice(0, idx));
+        if (prefix && (prefix === contact || prefix.startsWith(contact) || contact.startsWith(prefix))) {
+            return clean.slice(idx + 3).trim();
+        }
     }
     return clean;
 }
@@ -131,7 +145,6 @@ async function renderDepartamentos(isBack = false) {
                 <input type="text" id="deptSearchInput" class="pro-search-input"
                        placeholder="Buscar área, persona o gestión (ej: roturas, vtos)..."
                        oninput="filterDepartamentos()"
-                       onkeyup="filterDepartamentos()"
                        onkeydown="if(event.key==='Enter') this.blur()">
                 <div class="pro-search-actions">
                     <button type="button" id="clearDeptSearchBtn" class="pro-search-clear-btn"
@@ -158,21 +171,24 @@ async function renderDepartamentos(isBack = false) {
 
         depts.forEach(dept => {
             const theme = getDeptVisualTheme(dept);
-            const displayArea = splitDeptDisplayTitle(dept.name) || dept.name || 'Departamento';
+            const displayArea = splitDeptDisplayTitle(dept.name, dept.contactName) || dept.name || 'Departamento';
             const contactName = String(dept.contactName || '').trim() || 'Sin asignar';
             const fnItems = parseDeptFunctionsList(dept.functions);
             const fnPreview = fnItems.length > 0 ? fnItems.join(' · ') : (dept.functions || 'Sin funciones especificadas');
 
-            const cleanPhone = String(dept.phone || '').replace(/\s+/g, '');
-            const cleanWa = String(dept.whatsapp || dept.phone || '').replace(/[^0-9]/g, '');
-            const searchKey = escapeDeptHtml(`${dept.name || ''} ${displayArea} ${contactName} ${dept.functions || ''}`.toLowerCase());
-            const safeId = escapeDeptHtml(dept.id);
+            const cleanPhone = String(dept.phone || '').replace(/[^\d+]/g, '');
+            const hasPhone = /\d{6,}/.test(cleanPhone.replace(/\D/g, ''));
+            const cleanWa = String(dept.whatsapp || dept.phone || '').replace(/\D/g, '');
+            const hasWa = /\d{6,}/.test(cleanWa);
+            const searchKey = escapeDeptHtml(_normDeptSearch(`${dept.name || ''} ${displayArea} ${contactName} ${dept.functions || ''}`));
+            const safeIdAttr = escapeDeptHtml(dept.id);
 
             contentHtml += `
                 <div class="dept-card"
                      style="--dept-accent: ${theme.accent};"
                      data-search="${searchKey}"
-                     onclick="openDeptDetailModal('${safeId}')">
+                     data-dept-id="${safeIdAttr}"
+                     onclick="openDeptDetailModal(this.dataset.deptId)">
                     <div class="dept-card-icon" style="background: ${theme.bg}; color: ${theme.color};">
                         <span class="material-icons-round">${theme.icon}</span>
                     </div>
@@ -188,19 +204,19 @@ async function renderDepartamentos(isBack = false) {
                     <div class="dept-card-actions">
                         ${window.renderCorpActionBtn({
                             type: 'phone',
-                            onclick: cleanPhone ? `window.location.href='tel:${cleanPhone}'` : '',
+                            onclick: hasPhone ? `window.location.href=${JSON.stringify('tel:' + cleanPhone)}` : '',
                             label: 'Llamar',
-                            title: cleanPhone ? `Llamar a ${contactName}` : 'Sin teléfono',
-                            disabled: !cleanPhone,
+                            title: hasPhone ? `Llamar a ${contactName}` : 'Sin teléfono',
+                            disabled: !hasPhone,
                             compact: true,
                             stopPropagation: true
                         })}
                         ${window.renderCorpActionBtn({
                             type: 'whatsapp',
-                            onclick: cleanWa ? `window.openAppWhatsApp('${cleanWa}')` : '',
+                            onclick: hasWa ? `window.openAppWhatsApp(${JSON.stringify(cleanWa)})` : '',
                             label: 'Whatsapp',
-                            title: cleanWa ? `Whatsapp a ${contactName}` : 'Sin WhatsApp',
-                            disabled: !cleanWa,
+                            title: hasWa ? `Whatsapp a ${contactName}` : 'Sin WhatsApp',
+                            disabled: !hasWa,
                             compact: true,
                             stopPropagation: true
                         })}
@@ -232,13 +248,13 @@ function filterDepartamentos() {
     const noMatch = document.getElementById('deptNoMatchMsg');
     if (!input) return;
 
-    const query = String(input.value || '').trim().toLowerCase();
+    const query = _normDeptSearch(input.value);
     if (clearBtn) clearBtn.style.display = query ? 'inline-flex' : 'none';
 
     const cards = document.querySelectorAll('#deptListContainer .dept-card');
     let visible = 0;
     cards.forEach(card => {
-        const hay = card.getAttribute('data-search') || '';
+        const hay = _normDeptSearch(card.getAttribute('data-search') || '');
         const match = !query || hay.includes(query);
         card.style.display = match ? '' : 'none';
         if (match) visible++;
@@ -346,20 +362,17 @@ async function openDeptDetailModal(id) {
     if (!content) return;
 
     const theme = getDeptVisualTheme(dept);
-    const displayArea = splitDeptDisplayTitle(dept.name) || dept.name || 'Departamento';
+    const displayArea = splitDeptDisplayTitle(dept.name, dept.contactName) || dept.name || 'Departamento';
     const contactName = String(dept.contactName || '').trim() || 'Responsable no asignado';
 
     const rawPhone = String(dept.phone || '').trim();
-    const cleanPhone = rawPhone.replace(/\s+/g, '');
+    const cleanPhone = rawPhone.replace(/[^\d+]/g, '');
+    const hasPhone = /\d{6,}/.test(cleanPhone.replace(/\D/g, ''));
     const rawWa = String(dept.whatsapp || '').trim();
-    const cleanWa = rawWa.replace(/[^0-9]/g, '');
+    const cleanWa = rawWa.replace(/\D/g, '');
+    const hasWa = /\d{6,}/.test(cleanWa);
     const cleanMail = String(dept.mail || '').trim();
-
-    const safePhoneCopy = escapeDeptHtml(rawPhone).replace(/'/g, "\\'");
-    const safeWaCopy = escapeDeptHtml(rawWa).replace(/'/g, "\\'");
-    const safeMailCopy = escapeDeptHtml(cleanMail).replace(/'/g, "\\'");
-    const safeMailArg = cleanMail.replace(/'/g, "\\'");
-    const safeId = escapeDeptHtml(dept.id).replace(/'/g, "\\'");
+    const safeIdAttr = escapeDeptHtml(dept.id);
 
     const fnItems = parseDeptFunctionsList(dept.functions);
 
@@ -386,7 +399,7 @@ async function openDeptDetailModal(id) {
                     <div class="dept-channel-main">
                         <span class="dept-channel-label">Teléfono</span>
                         ${rawPhone
-                            ? `<button type="button" class="dept-channel-value dept-copyable" onclick="copyDeptField('${safePhoneCopy}', 'Teléfono', this)" title="Pulsa para copiar">
+                            ? `<button type="button" class="dept-channel-value dept-copyable" data-copy-value="${escapeDeptHtml(rawPhone)}" data-copy-label="Teléfono" onclick="copyDeptField(this.dataset.copyValue, this.dataset.copyLabel, this)" title="Pulsa para copiar">
                                    <span>${escapeDeptHtml(formatDeptPhoneDisplay(rawPhone))}</span>
                                    <span class="material-icons-round dept-copy-mini">content_copy</span>
                                </button>`
@@ -395,10 +408,10 @@ async function openDeptDetailModal(id) {
                     <div class="dept-channel-action">
                         ${window.renderCorpActionBtn({
                             type: 'phone',
-                            onclick: cleanPhone ? `window.location.href='tel:${cleanPhone}'` : '',
+                            onclick: hasPhone ? `window.location.href=${JSON.stringify('tel:' + cleanPhone)}` : '',
                             label: 'Llamar',
-                            title: cleanPhone ? `Llamar a ${rawPhone}` : 'Sin teléfono',
-                            disabled: !cleanPhone,
+                            title: hasPhone ? `Llamar a ${rawPhone}` : 'Sin teléfono',
+                            disabled: !hasPhone,
                             compact: true
                         })}
                     </div>
@@ -408,7 +421,7 @@ async function openDeptDetailModal(id) {
                     <div class="dept-channel-main">
                         <span class="dept-channel-label">WhatsApp</span>
                         ${rawWa
-                            ? `<button type="button" class="dept-channel-value dept-copyable" onclick="copyDeptField('${safeWaCopy}', 'WhatsApp', this)" title="Pulsa para copiar">
+                            ? `<button type="button" class="dept-channel-value dept-copyable" data-copy-value="${escapeDeptHtml(rawWa)}" data-copy-label="WhatsApp" onclick="copyDeptField(this.dataset.copyValue, this.dataset.copyLabel, this)" title="Pulsa para copiar">
                                    <span>${escapeDeptHtml(formatDeptPhoneDisplay(rawWa))}</span>
                                    <span class="material-icons-round dept-copy-mini">content_copy</span>
                                </button>`
@@ -417,10 +430,10 @@ async function openDeptDetailModal(id) {
                     <div class="dept-channel-action">
                         ${window.renderCorpActionBtn({
                             type: 'whatsapp',
-                            onclick: cleanWa ? `window.openAppWhatsApp('${cleanWa}')` : '',
+                            onclick: hasWa ? `window.openAppWhatsApp(${JSON.stringify(cleanWa)})` : '',
                             label: 'Whatsapp',
-                            title: cleanWa ? `Whatsapp a ${rawWa}` : 'Sin WhatsApp',
-                            disabled: !cleanWa,
+                            title: hasWa ? `Whatsapp a ${rawWa}` : 'Sin WhatsApp',
+                            disabled: !hasWa,
                             compact: true
                         })}
                     </div>
@@ -430,7 +443,7 @@ async function openDeptDetailModal(id) {
                     <div class="dept-channel-main">
                         <span class="dept-channel-label">Correo electrónico</span>
                         ${cleanMail
-                            ? `<button type="button" class="dept-channel-value dept-channel-email dept-copyable" onclick="copyDeptField('${safeMailCopy}', 'Correo', this)" title="Pulsa para copiar">
+                            ? `<button type="button" class="dept-channel-value dept-channel-email dept-copyable" data-copy-value="${escapeDeptHtml(cleanMail)}" data-copy-label="Correo" onclick="copyDeptField(this.dataset.copyValue, this.dataset.copyLabel, this)" title="Pulsa para copiar">
                                    <span>${escapeDeptHtml(cleanMail)}</span>
                                    <span class="material-icons-round dept-copy-mini">content_copy</span>
                                </button>`
@@ -439,7 +452,7 @@ async function openDeptDetailModal(id) {
                     <div class="dept-channel-action">
                         ${window.renderCorpActionBtn({
                             type: 'mail',
-                            onclick: cleanMail ? `window.openAppEmail('${safeMailArg}')` : '',
+                            onclick: cleanMail ? `window.openAppEmail(${JSON.stringify(cleanMail)})` : '',
                             label: 'Mail',
                             title: cleanMail ? `Enviar correo a ${cleanMail}` : 'Sin correo',
                             disabled: !cleanMail,
@@ -473,8 +486,8 @@ async function openDeptDetailModal(id) {
         </div>
 
         <div class="dept-detail-footer-bar">
-            <button type="button" class="dept-footer-btn dept-footer-edit" onclick="openDeptModal('${safeId}')">Editar</button>
-            <button type="button" class="dept-footer-btn dept-footer-delete" onclick="handleDeleteDept('${safeId}')">Borrar</button>
+            <button type="button" class="dept-footer-btn dept-footer-delete" data-dept-id="${safeIdAttr}" onclick="handleDeleteDept(this.dataset.deptId)">Borrar</button>
+            <button type="button" class="dept-footer-btn dept-footer-edit" data-dept-id="${safeIdAttr}" onclick="openDeptModal(this.dataset.deptId)">Editar</button>
             <button type="button" class="dept-footer-btn dept-footer-close" onclick="closeDeptDetailModal()">Cerrar</button>
         </div>
     `;

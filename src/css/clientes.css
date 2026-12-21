@@ -228,8 +228,8 @@
     background: rgba(255, 255, 255, 0.2); 
     color: white; 
     border: none; 
-    width: 36px; 
-    height: 36px; 
+    width: 42px; 
+    height: 42px; 
     border-radius: 50%; 
     display: flex; 
     align-items: center; 
@@ -240,7 +240,7 @@
 .btn-close-modal:hover { background: rgba(255, 255, 255, 0.35); transform: rotate(90deg); }
 .detail-item-row { display: flex; gap: 1rem; align-items: flex-start; margin-bottom: 1.25rem; }
 .info-icon-circle { width: 40px; height: 40px; background: #f1f5f9; color: #64748b; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.detail-label { font-size: 10px; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px; }
+.detail-label { font-size: 10px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px; }
 .detail-value { font-size: 14px; font-weight: 700; color: #1e293b; line-height: 1.4; }
 .btn-whatsapp-pill { background: #dcfce7; color: #166534; border: none; padding: 6px 12px; border-radius: 20px; font-size: 11px; font-weight: 800; display: flex; align-items: center; gap: 6px; cursor: pointer; transition: all 0.2s ease; }
 .btn-whatsapp-pill:hover { background: #bbf7d0; transform: scale(1.03); }
@@ -440,7 +440,7 @@
     border: 1px solid #e2e8f0 !important;
     border-radius: 14px !important;
     padding: 12px 16px !important;
-    font-size: 15px !important;
+    font-size: 16px !important;
     font-weight: 700 !important;
     color: #1e293b !important;
     transition: all 0.2s ease !important;
@@ -454,7 +454,7 @@
 }
 
 .premium-form-input::placeholder {
-    color: #cbd5e1 !important;
+    color: #64748b !important;
     font-weight: 500 !important;
 }
 
@@ -685,7 +685,7 @@
 
 .pro-toolbar-sync-row {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
     padding-top: 7px;
     border-top: 1px solid #f1f5f9;
@@ -695,7 +695,9 @@
     background: #f8fafc;
     border: 1px solid #e2e8f0;
     border-radius: 10px;
-    padding: 7px 4px;
+    min-height: 40px;
+    min-width: 0;
+    padding: 7px 6px;
     font-size: 11px;
     font-weight: 700;
     color: #334155;
@@ -706,6 +708,14 @@
     cursor: pointer;
     transition: all 0.15s ease;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pro-sync-btn span:not(.material-icons-round) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .pro-sync-btn .material-icons-round {
@@ -947,7 +957,7 @@
 }
 
 .pro-client-chevron {
-    color: #94a3b8;
+    color: #64748b;
     font-size: 20px !important;
     flex-shrink: 0;
 }
@@ -1006,8 +1016,8 @@
 }
 
 .pro-header-icon-btn {
-    width: 34px;
-    height: 34px;
+    width: 40px;
+    height: 40px;
     border-radius: 10px;
     background: rgba(255, 255, 255, 0.18);
     border: 1px solid rgba(255, 255, 255, 0.25);
@@ -1079,7 +1089,7 @@
 #newClientModal .modal-content {
     display: flex !important;
     flex-direction: column !important;
-    max-height: 92vh !important;
+    max-height: 92dvh !important;
     overflow: hidden !important;
 }
 
@@ -1181,10 +1191,11 @@
 
 .pro-clean-input {
     width: 100%;
-    padding: 9px 12px;
+    min-height: 44px;
+    padding: 10px 12px;
     border-radius: 10px;
     border: 1px solid #cbd5e1;
-    font-size: 13px;
+    font-size: 16px;
     font-family: inherit;
     color: #0f172a;
     background: #f8fafc;
@@ -1340,7 +1351,7 @@
     display: block;
     font-size: 10px;
     font-weight: 700;
-    color: #94a3b8;
+    color: #64748b;
     text-transform: uppercase;
     letter-spacing: 0.4px;
     margin-bottom: 2px;
@@ -1367,7 +1378,7 @@
 .pro-field-empty {
     font-size: 13px;
     font-weight: 600;
-    color: #94a3b8;
+    color: #64748b;
 }
 
 .pro-field-text {
@@ -1519,8 +1530,8 @@
     width: 100%;
     border: 1px solid #e2e8f0;
     border-radius: 12px;
-    padding: 9px 11px;
-    font-size: 13px;
+    padding: 10px 12px;
+    font-size: 16px;
     font-family: inherit;
     background: #f8fafc;
     color: #1e293b;
@@ -1590,7 +1601,7 @@
 .pro-empty-state {
     text-align: center;
     font-size: 12.5px;
-    color: #94a3b8;
+    color: #64748b;
     font-weight: 600;
     padding: 14px 0 6px;
     margin: 0;
@@ -1670,8 +1681,8 @@
 }
 
 .cd-header-close-btn {
-    width: 34px;
-    height: 34px;
+    width: 40px;
+    height: 40px;
     border-radius: 10px;
     background: rgba(255, 255, 255, 0.2);
     border: 1px solid rgba(255, 255, 255, 0.3);
@@ -1764,7 +1775,7 @@
 }
 
 .cd-muted {
-    color: #94a3b8;
+    color: #64748b;
     font-weight: 600;
 }
 
@@ -1812,8 +1823,8 @@
 }
 
 .cd-mini-comm-btn {
-    width: 22px;
-    height: 22px;
+    width: 38px;
+    height: 38px;
     border-radius: 999px;
     border: none;
     display: inline-flex;
@@ -1821,10 +1832,11 @@
     justify-content: center;
     cursor: pointer;
     color: #ffffff;
+    flex-shrink: 0;
 }
 
 .cd-mini-comm-btn .material-icons-round {
-    font-size: 13px !important;
+    font-size: 18px !important;
 }
 
 .cd-mini-call {
@@ -2018,7 +2030,7 @@
 }
 
 .cd-history-sep {
-    color: #94a3b8;
+    color: #64748b;
     font-weight: 700;
     font-size: 12px;
 }
@@ -2043,7 +2055,7 @@
 .cd-empty-history {
     text-align: center;
     font-size: 12.5px;
-    color: #94a3b8;
+    color: #64748b;
     font-weight: 600;
     padding: 12px 0;
     margin: 0;
@@ -2127,7 +2139,7 @@
     background: #fefce8;
     border-bottom: 1.5px solid #fde68a;
     padding: 9px 14px;
-    max-height: 28vh;
+    max-height: 28dvh;
     overflow-y: auto;
 }
 
@@ -2230,7 +2242,7 @@
     width: 100%;
     border: none;
     background: transparent;
-    font-size: 13.5px;
+    font-size: 16px;
     font-family: inherit;
     color: #1e293b;
     line-height: 1.4;
@@ -2305,19 +2317,24 @@
     flex-shrink: 0;
     background: #ffffff;
     border-top: 1px solid #e2e8f0;
-    padding: 10px 14px;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
     display: grid;
     grid-template-columns: 1fr 1fr 1fr;
-    gap: 8px;
+    gap: 10px;
 }
 
 .cd-footer-btn {
-    height: 40px;
-    border-radius: 10px;
+    min-height: 46px;
+    height: auto;
+    padding: 8px 10px;
+    border-radius: 12px;
     border: none;
     font-size: 13px;
     font-weight: 800;
     cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     transition: transform 0.14s ease, filter 0.15s ease;
 }
 
@@ -2331,8 +2348,9 @@
 }
 
 .cd-footer-delete {
-    background: #dc2626;
-    color: #ffffff;
+    background: #fef2f2;
+    color: #dc2626;
+    border: 1.5px solid #fca5a5;
 }
 
 .cd-footer-close {
@@ -2376,18 +2394,23 @@
 
 .cd-visit-quick-pills {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
 }
 
 .cd-visit-offset-btn {
     border: 1px solid #cbd5e1;
     background: #ffffff;
     color: #334155;
-    border-radius: 7px;
-    padding: 3px 8px;
-    font-size: 11px;
+    border-radius: 9px;
+    min-height: 40px;
+    padding: 6px 10px;
+    font-size: 12px;
     font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
     transition: all 0.14s ease;
 }
@@ -2399,18 +2422,19 @@
 }
 
 .cd-visit-offset-clear {
-    color: #64748b;
-    padding: 3px 6px;
+    color: #475569;
+    padding: 6px 10px;
 }
 
 .cd-visit-date-input {
     width: 100%;
-    padding: 7px 10px;
+    min-height: 44px;
+    padding: 8px 10px;
     border-radius: 8px;
     border: 1px solid #cbd5e1;
     background: #ffffff;
     color: #0f172a;
-    font-size: 12.5px;
+    font-size: 16px;
     font-weight: 700;
     font-family: inherit;
     outline: none;
@@ -2418,4 +2442,42 @@
 
 .cd-visit-date-input:focus {
     border-color: #0284c7;
+}
+
+@media (max-width: 400px) {
+    .pro-clients-toolbar {
+        padding: 8px;
+        gap: 6px;
+    }
+    .pro-toolbar-primary-grid {
+        gap: 6px;
+    }
+    .pro-btn-new-client,
+    .pro-btn-nearby-gps {
+        padding: 0 8px;
+        font-size: 12px;
+    }
+    .pro-toolbar-sync-row {
+        gap: 4px;
+    }
+    .pro-sync-btn {
+        padding: 7px 3px;
+        font-size: 10.5px;
+        gap: 3px;
+    }
+    .cd-header {
+        padding: 12px;
+        gap: 8px;
+    }
+    .cd-header-right {
+        gap: 10px;
+    }
+    .cd-footer {
+        padding: 10px;
+        gap: 6px;
+    }
+    .cd-footer-btn {
+        font-size: 12.5px;
+        padding: 8px 6px;
+    }
 }

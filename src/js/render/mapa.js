@@ -3,20 +3,38 @@
  */
 
 window.currentLeafletMap = null;
-window.isRouteMode = false;
-window.selectedRoutePoints = [];
 window.userLocationMarker = null;
 window._mapClusterGroup = null;
 window._mapMarkerItems = [];
 window._mapStatusFilter = window._mapStatusFilter || 'all';
 
 function _escapeMapHtml(val) {
+    if (typeof window.escapeHtml === 'function') return window.escapeHtml(val);
     return String(val ?? '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+}
+
+function _parseMapLocalDate(val) {
+    if (!val) return null;
+    if (val instanceof Date) {
+        return Number.isNaN(val.getTime()) ? null : new Date(val.getFullYear(), val.getMonth(), val.getDate());
+    }
+    const raw = String(val).trim();
+    if (!raw) return null;
+    const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) {
+        return new Date(parseInt(isoMatch[1], 10), parseInt(isoMatch[2], 10) - 1, parseInt(isoMatch[3], 10));
+    }
+    const esMatch = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (esMatch) {
+        return new Date(parseInt(esMatch[3], 10), parseInt(esMatch[2], 10) - 1, parseInt(esMatch[1], 10));
+    }
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
 
 function _normMapSearch(str) {
@@ -42,7 +60,7 @@ async function renderMapa(isBack = false) {
             <div class="pro-search-bar map-search-bar">
                 <span class="material-icons-round pro-search-icon">search</span>
                 <input type="text" id="mapSearchInput" class="pro-search-input" placeholder="Buscar tienda o localidad..." 
-                       onkeydown="if(event.key==='Enter') searchLocation()" oninput="toggleMapClearBtn()" onkeyup="toggleMapClearBtn()">
+                       onkeydown="if(event.key==='Enter') searchLocation()" oninput="toggleMapClearBtn()">
                 <div class="pro-search-actions">
                     <button type="button" id="clearMapSearchBtn" class="pro-search-clear-btn" style="display: none;" onclick="clearMapSearch()" title="Borrar búsqueda">
                         <span class="material-icons-round">close</span>
@@ -121,6 +139,18 @@ async function initLeafletMap() {
         return;
     }
 
+    if (window.currentLeafletMap) {
+        try {
+            window.currentLeafletMap.remove();
+        } catch (err) {
+            console.warn('Error al limpiar mapa previo:', err);
+        }
+        window.currentLeafletMap = null;
+    }
+    window._mapClusterGroup = null;
+    window._activeClusterLayer = null;
+    window._clusterSheetMarkers = [];
+
     const map = L.map('map-container', { zoomControl: false }).setView([43.36, -5.85], 9);
     window.currentLeafletMap = map;
     window.userLocationMarker = null;
@@ -143,7 +173,8 @@ async function initLeafletMap() {
         const clients = await dataManager.getClients();
         const orders = await dataManager.getOrders();
         const now = new Date();
-        const year = now.getFullYear();
+        const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const year = todayLocal.getFullYear();
 
         const markers = L.markerClusterGroup({
             spiderfyOnMaxZoom: false,
@@ -182,25 +213,36 @@ async function initLeafletMap() {
                 seenCoords.set(coordKey, 1);
             }
 
-            const cOrders = orders.filter(o => dataManager.isOrderForClient(o, c) && o.year === year);
+            const cOrders = orders.filter(o => {
+                if (!dataManager.isOrderForClient(o, c)) return false;
+                const orderYear = (o.year !== undefined && o.year !== null && o.year !== '')
+                    ? Number(o.year)
+                    : (typeof getYearFromDate === 'function' ? getYearFromDate(o.dateISO || o.date) : null);
+                return orderYear === Number(year);
+            });
             let daysAgo = null;
             let statusKey = 'none';
             let color = '#3b82f6';
             let statusBadgeHtml = '<span class="popup-status-pill is-none">Sin compras este año</span>';
-            
-            if (cOrders.length > 0) {
-                const lastDate = new Date(Math.max(...cOrders.map(o => new Date(o.dateISO).getTime())));
-                daysAgo = Math.ceil(Math.abs(now - lastDate) / (1000 * 60 * 60 * 24));
+
+            const validDates = cOrders
+                .map(o => _parseMapLocalDate(o.dateISO || o.date))
+                .filter(d => d && d <= todayLocal);
+
+            if (validDates.length > 0) {
+                const lastDate = new Date(Math.max(...validDates.map(d => d.getTime())));
+                daysAgo = Math.max(0, Math.floor((todayLocal - lastDate) / (1000 * 60 * 60 * 24)));
+                const daysText = daysAgo === 0 ? 'hoy' : `hace ${daysAgo}d`;
                 if (daysAgo <= 45) {
                     statusKey = 'active';
                     color = '#16a34a';
                     countActive++;
-                    statusBadgeHtml = `<span class="popup-status-pill is-active">Al día · hace ${daysAgo}d</span>`;
+                    statusBadgeHtml = `<span class="popup-status-pill is-active">Al día · ${daysText}</span>`;
                 } else {
                     statusKey = 'overdue';
                     color = '#ef4444';
                     countOverdue++;
-                    statusBadgeHtml = `<span class="popup-status-pill is-overdue">+45d · hace ${daysAgo}d</span>`;
+                    statusBadgeHtml = `<span class="popup-status-pill is-overdue">+45d · ${daysText}</span>`;
                 }
             } else {
                 countNone++;
@@ -216,13 +258,13 @@ async function initLeafletMap() {
                 fillOpacity: 1
             });
 
-            const safeCode = String(c.code || '').replace(/'/g, "\\'");
+            const codeStr = String(c.code || '');
+            const codeJs = JSON.stringify(codeStr);
             const statusShort = statusKey === 'overdue'
                 ? `+45d (${daysAgo}d)`
-                : (statusKey === 'active' ? `${daysAgo}d` : 'Sin ped.');
+                : (statusKey === 'active' ? (daysAgo === 0 ? 'Hoy' : `${daysAgo}d`) : 'Sin ped.');
             marker._mapClientMeta = {
-                code: String(c.code || ''),
-                safeCode,
+                code: codeStr,
                 name: c.name || 'Cliente',
                 location: c.location || '',
                 status: statusKey,
@@ -231,8 +273,9 @@ async function initLeafletMap() {
                 lat,
                 lng
             };
-            const visitTag = c.lastVisitDate
-                ? `<span class="popup-visit-pill"><span class="material-icons-round">visibility</span>${new Date(c.lastVisitDate).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' })}</span>`
+            const visitDateObj = _parseMapLocalDate(c.lastVisitDate);
+            const visitTag = visitDateObj
+                ? `<span class="popup-visit-pill"><span class="material-icons-round">visibility</span>${visitDateObj.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' })}</span>`
                 : '';
             const pinTag = (c.notes && String(c.notes).trim())
                 ? '<span class="popup-pin-pill" title="Tiene nota fija"><span class="material-icons-round">push_pin</span>Nota</span>'
@@ -257,21 +300,21 @@ async function initLeafletMap() {
                         })}
                         ${window.renderCorpActionBtn({
                             type: 'detail',
-                            onclick: `window.openClientDetailModal('${safeCode}')`,
+                            onclick: `window.openClientDetailModal(${codeJs})`,
                             label: 'Ficha',
                             compact: true,
                             stopPropagation: true
                         })}
                         ${window.renderCorpActionBtn({
                             type: 'order',
-                            onclick: `window.openNewOrderForClient('${safeCode}')`,
+                            onclick: `window.openNewOrderForClient(${codeJs})`,
                             label: 'Pedido',
                             compact: true,
                             stopPropagation: true
                         })}
                         ${window.renderCorpActionBtn({
                             type: 'visit',
-                            onclick: `window.quickCheckInVisit('${safeCode}')`,
+                            onclick: `window.quickCheckInVisit(${codeJs})`,
                             label: 'Visitado',
                             compact: true,
                             stopPropagation: true
@@ -395,7 +438,8 @@ function openMapClusterSheet(clusterLayer) {
                         </div>
                         <span class="map-cluster-item-badge ${dotClass}">${_escapeMapHtml(m.statusShort)}</span>
                         <button type="button" class="map-cluster-ficha-btn"
-                                onclick="event.stopPropagation(); window.closeMapClusterSheet(); window.openClientDetailModal('${m.safeCode}')"
+                                data-client-code="${_escapeMapHtml(m.code)}"
+                                onclick="event.stopPropagation(); window.closeMapClusterSheet(); window.openClientDetailModal(this.dataset.clientCode)"
                                 title="Abrir ficha">
                             Ficha
                         </button>
@@ -478,90 +522,6 @@ function updateUserMarker(lat, lng) {
             zIndexOffset: 1000 // Siempre por encima
         }).addTo(window.currentLeafletMap);
     }
-}
-
-function toggleRouteMode() {
-    window.isRouteMode = !window.isRouteMode;
-    const btn = document.getElementById('btnRouteMode');
-    const panel = document.getElementById('route-panel');
-    
-    if (window.isRouteMode) {
-        btn.classList.add('bg-blue-600', 'text-white');
-        btn.classList.remove('bg-white', 'text-blue-600');
-        panel.style.display = 'block';
-        panel.classList.add('fade-in-up');
-    } else {
-        btn.classList.remove('bg-blue-600', 'text-white');
-        btn.classList.add('bg-white', 'text-blue-600');
-        panel.style.display = 'none';
-        window.selectedRoutePoints = [];
-        updateRouteUI();
-    }
-}
-
-function addPointToRoute(code, name) {
-    if (!window.isRouteMode) toggleRouteMode();
-    
-    if (window.selectedRoutePoints.some(p => p.code === code)) {
-        if (window.showToast) window.showToast(`${name} ya está en la ruta`);
-        return;
-    }
-    
-    window.selectedRoutePoints.push({ code, name });
-    updateRouteUI();
-    if (window.showToast) window.showToast(`Añadido a ruta: ${name}`);
-    if (window.currentLeafletMap) window.currentLeafletMap.closePopup();
-}
-
-function removePointFromRoute(index) {
-    window.selectedRoutePoints.splice(index, 1);
-    updateRouteUI();
-}
-
-function updateRouteUI() {
-    const list = document.getElementById('route-list');
-    const count = document.getElementById('route-count');
-    const btnGen = document.getElementById('btnGenerateRoute');
-    
-    if (window.selectedRoutePoints.length === 0) {
-        list.innerHTML = '<div class="text-center py-6 text-slate-400 italic text-xs">Toca clientes en el mapa para añadirlos</div>';
-        btnGen.disabled = true;
-        count.textContent = '0';
-        return;
-    }
-
-    count.textContent = window.selectedRoutePoints.length;
-    btnGen.disabled = false;
-
-    list.innerHTML = window.selectedRoutePoints.map((p, i) => `
-        <div class="route-item flex items-center justify-between p-3">
-            <div class="flex items-center gap-3">
-                <div class="number-badge">${i + 1}</div>
-                <span class="text-[11px] font-black text-slate-700 uppercase tracking-tight">${p.name}</span>
-            </div>
-            <button class="text-slate-300 p-1 hover:text-red-500" onclick="window.removePointFromRoute(${i})">
-                <span class="material-icons-round text-sm">remove_circle</span>
-            </button>
-        </div>
-    `).join('');
-}
-
-async function confirmRoute() {
-    if (window.selectedRoutePoints.length === 0) return;
-    
-    const points = [];
-    for (const p of window.selectedRoutePoints) {
-        const client = await dataManager.getClientByCode(p.code);
-        if (client && client.lat && client.lng) {
-            points.push(`${client.lat},${client.lng}`);
-        }
-    }
-
-    if (points.length === 0) return alert("Los clientes seleccionados no tienen coordenadas válidas.");
-
-    // URL de Google Maps para múltiples destinos: https://www.google.com/maps/dir/lat1,lng1/lat2,lng2/...
-    const url = `https://www.google.com/maps/dir/${points.join('/')}`;
-    window.open(url, '_blank');
 }
 
 function toggleMapClearBtn() {
@@ -690,10 +650,6 @@ function zoomOut() {
 
 // Globales
 window.renderMapa = renderMapa;
-window.toggleRouteMode = toggleRouteMode;
-window.addPointToRoute = addPointToRoute;
-window.removePointFromRoute = removePointFromRoute;
-window.confirmRoute = confirmRoute;
 window.searchLocation = searchLocation;
 window.clearMapSearch = clearMapSearch;
 window.toggleMapClearBtn = toggleMapClearBtn;

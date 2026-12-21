@@ -2,6 +2,51 @@
  * Lógica de Sistema, Ajustes, Backups e Información
  */
 
+function _sysEscapeHtml(str) {
+    if (typeof window.escapeHtml === 'function') {
+        return window.escapeHtml(str);
+    }
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function _getScriptToken() {
+    return (localStorage.getItem('apps_script_token') || '').trim();
+}
+
+function _buildAppsScriptUrl(baseUrl, params = {}) {
+    const cleanBase = String(baseUrl || '').trim();
+    const sep = cleanBase.includes('?') ? '&' : '?';
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null) qs.append(k, String(v));
+    });
+    const token = _getScriptToken();
+    if (token) qs.append('token', token);
+    const query = qs.toString();
+    return query ? `${cleanBase}${sep}${query}` : cleanBase;
+}
+
+async function _fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timerId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+        const fetchOpts = controller ? { ...options, signal: controller.signal } : options;
+        return await fetch(url, fetchOpts);
+    } catch (err) {
+        if (err && err.name === 'AbortError') {
+            throw new Error('Tiempo de espera agotado (15s) al conectar con el servidor.');
+        }
+        throw err;
+    } finally {
+        if (timerId) clearTimeout(timerId);
+    }
+}
+
 // --- AJUSTES Y BACKUPS (DISEÑO EJECUTIVO UNIFICADO) ---
 async function renderAjustes(isBack = false) {
     if (typeof updateHistoryState === 'function') updateHistoryState('ajustes', isBack);
@@ -9,6 +54,7 @@ async function renderAjustes(isBack = false) {
     const headerHtml = getCommonHeaderHtml('Backups', { showBack: true });
 
     const currentUrl = localStorage.getItem('apps_script_url') || DEFAULT_SCRIPT_URL;
+    const currentToken = _getScriptToken();
     const rawBackupTs = parseInt(localStorage.getItem('last_auto_backup') || '', 10);
     let lastBackup = localStorage.getItem('last_auto_backup_str') || 'Sin copias';
     if (!Number.isNaN(rawBackupTs) && rawBackupTs > 0) {
@@ -33,7 +79,7 @@ async function renderAjustes(isBack = false) {
     const currentEmailPref = window.getEmailPref ? window.getEmailPref() : 'default';
     const currentWorkEmail = window.getWorkEmailAddress ? window.getWorkEmailAddress() : '';
 
-    let contentHtml = `<main class="ajustes-container fade-in-up">`;
+    let contentHtml = `<main class="ajustes-container">`;
 
     contentHtml += `<div class="sys-section-eyebrow">Copias de seguridad</div>`;
 
@@ -69,7 +115,7 @@ async function renderAjustes(isBack = false) {
             </div>
 
             <div class="sys-btn-grid-2">
-                <button type="button" class="sys-btn-primary" onclick="initiateDriveBackup()">
+                <button type="button" class="sys-btn-primary" onclick="initiateDriveBackup(this)">
                     <span class="material-icons-round">cloud_upload</span>
                     <span>Guardar Ahora</span>
                 </button>
@@ -84,7 +130,7 @@ async function renderAjustes(isBack = false) {
                     <span class="material-icons-round">schedule</span>
                     <span>Auto-Backup L–V</span>
                 </div>
-                <span class="sys-info-strip-badge">Última: ${lastBackup}</span>
+                <span class="sys-info-strip-badge">Última: ${_sysEscapeHtml(lastBackup)}</span>
             </div>
         </section>
     `;
@@ -115,7 +161,7 @@ async function renderAjustes(isBack = false) {
                 </button>
             </div>
 
-            <button type="button" class="sys-btn-soft-excel" onclick="handleExcelDriveExport()">
+            <button type="button" class="sys-btn-soft-excel" onclick="handleExcelDriveExport(this)">
                 <span class="material-icons-round">cloud_upload</span>
                 <span>Subir copia Excel a Google Drive</span>
             </button>
@@ -162,7 +208,7 @@ async function renderAjustes(isBack = false) {
             <div class="sys-field-group">
                 <label class="sys-field-label">Tu Correo de Trabajo (Opcional)</label>
                 <input type="email" class="sys-input-control" data-no-clear="true"
-                       value="${currentWorkEmail.replace(/"/g, '&quot;')}"
+                       value="${_sysEscapeHtml(currentWorkEmail)}"
                        placeholder="Ej: comercial@tuempresa.com"
                        onchange="window.setWorkEmailAddress(this.value)">
             </div>
@@ -185,11 +231,19 @@ async function renderAjustes(isBack = false) {
             </div>
 
             <div class="sys-field-group">
-                <label class="sys-field-label">URL del Servidor</label>
+                <label class="sys-field-label" for="scriptUrlInput">URL del Servidor</label>
                 <input type="text" id="scriptUrlInput" class="sys-input-control sys-input-mono" data-no-clear="true"
-                       value="${currentUrl}" 
+                       value="${_sysEscapeHtml(currentUrl)}" 
                        placeholder="https://script.google.com/..."
                        onchange="updateScriptUrl(this.value)">
+            </div>
+
+            <div class="sys-field-group">
+                <label class="sys-field-label" for="scriptTokenInput">Clave secreta (Token opcional)</label>
+                <input type="password" id="scriptTokenInput" class="sys-input-control sys-input-mono" data-no-clear="true"
+                       value="${_sysEscapeHtml(currentToken)}"
+                       placeholder="Opcional (si usas API_SECRET en Apps Script)"
+                       onchange="updateScriptToken(this.value)">
             </div>
 
             <div class="sys-conn-bar">
@@ -197,7 +251,7 @@ async function renderAjustes(isBack = false) {
                     <span class="material-icons-round" style="font-size: 16px;">sensors</span>
                     <span>Comprobando...</span>
                 </div>
-                <button type="button" class="btn-test-conn" onclick="testConnection()">
+                <button type="button" class="btn-test-conn" onclick="testConnection(this)">
                     <span class="material-icons-round" style="font-size: 15px;">refresh</span>
                     <span>Probar enlace</span>
                 </button>
@@ -240,6 +294,9 @@ async function renderAjustes(isBack = false) {
     contentHtml += `</main>`;
     contentHtml += renderBottomNav(null);
     app.innerHTML = headerHtml + contentHtml; if(window.restoreScroll) window.restoreScroll();
+    if (typeof window.initClearableInputs === 'function') {
+        window.initClearableInputs(app);
+    }
     
     injectManagementYearsModal();
 
@@ -311,13 +368,18 @@ async function _fetchRemoteBackupFiles(url) {
         }
     };
 
-    const sep = url.includes('?') ? '&' : '?';
-    let response = await fetch(`${url}${sep}action=list`);
+    let response = await _fetchWithTimeout(_buildAppsScriptUrl(url, { action: 'list' }), {}, 15000);
+    if (!response.ok) {
+        throw new Error(`Error HTTP ${response.status} al consultar copias en Drive.`);
+    }
     let result = parseJsonSafe(await response.text());
     let isSuccess = result.status === "success" || result.success;
 
     if (!isSuccess && !result.files) {
-        response = await fetch(`${url}${sep}action=getBackups`);
+        response = await _fetchWithTimeout(_buildAppsScriptUrl(url, { action: 'getBackups' }), {}, 15000);
+        if (!response.ok) {
+            throw new Error(`Error HTTP ${response.status} al consultar copias en Drive.`);
+        }
         result = parseJsonSafe(await response.text());
         isSuccess = result.status === "success" || result.success;
     }
@@ -378,6 +440,7 @@ async function performDriveBackup(isSilent = false) {
         }
         console.log(`[Backup] Exportando ${totalOrders} pedidos, ${totalClients} clientes...`);
 
+        const token = _getScriptToken();
         const payload = {
             action: 'fullBackup',
             isAuto: Boolean(isSilent),
@@ -386,13 +449,17 @@ async function performDriveBackup(isSilent = false) {
                 timestamp: new Date().toISOString()
             }
         };
+        if (token) payload.token = token;
 
         const url = _getBackupScriptUrl();
-        const res = await fetch(url, {
+        const res = await _fetchWithTimeout(url, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify(payload)
-        });
+        }, 15000);
+        if (!res.ok) {
+            throw new Error(`Error HTTP ${res.status} al subir la copia.`);
+        }
         const text = await res.text();
         let result;
         try {
@@ -442,21 +509,22 @@ async function performDriveBackup(isSilent = false) {
 }
 
 // Interfaz manual (con botón y confirmación)
-async function initiateDriveBackup() {
+async function initiateDriveBackup(btn = null) {
     if (!confirm("Se guardará una copia de tus pedidos, clientes y departamentos en Google Drive. ¿Continuar?")) return;
     
-    const btn = event.currentTarget || document.activeElement;
-    if (btn && btn.innerHTML) {
-        const originalContent = btn.innerHTML;
-        btn.innerHTML = '<span class="material-icons-round animate-spin">sync</span> Procesando...';
-        btn.disabled = true;
-        
+    const safeBtn = (btn && btn.tagName === 'BUTTON') ? btn : null;
+    const originalContent = safeBtn ? safeBtn.innerHTML : '';
+    if (safeBtn) {
+        safeBtn.innerHTML = '<span class="material-icons-round animate-spin">sync</span> Procesando...';
+        safeBtn.disabled = true;
+    }
+    try {
         await performDriveBackup(false);
-        
-        btn.innerHTML = originalContent;
-        btn.disabled = false;
-    } else {
-        await performDriveBackup(false);
+    } finally {
+        if (safeBtn) {
+            safeBtn.innerHTML = originalContent;
+            safeBtn.disabled = false;
+        }
     }
 }
 
@@ -553,7 +621,7 @@ async function openBackupsModal() {
                 <span class="material-icons-round" style="color: #ea580c; font-size: 22px; margin-top: 2px; flex-shrink: 0;">cloud_off</span>
                 <div style="flex: 1;">
                     <p style="font-size: 0.82rem; font-weight: 800; color: #9a3412; margin: 0 0 4px;">No se pudo conectar con Google Drive</p>
-                    <p style="font-size: 0.75rem; color: #c2410c; font-weight: 600; margin: 0; word-break: break-word;">${driveError}</p>
+                    <p style="font-size: 0.75rem; color: #c2410c; font-weight: 600; margin: 0; word-break: break-word;">${_sysEscapeHtml(driveError)}</p>
                     <button onclick="openBackupsModal()" style="margin-top: 10px; display: inline-flex; align-items: center; gap: 6px; background-color: #0284c7; color: #fff; border: none; border-radius: 10px; padding: 8px 14px; font-size: 0.75rem; font-weight: 800; cursor: pointer;">
                         <span class="material-icons-round" style="font-size: 16px;">refresh</span> Reintentar
                     </button>
@@ -583,30 +651,31 @@ async function openBackupsModal() {
                     const sizeStr = f.size ? `${sizeKB.toFixed(1)} KB` : '—';
                     const isSmallWarning = sizeKB > 0 && sizeKB < 10;
                     const info = _formatBackupDisplay(f);
-                    const safeName = String(f.name || '').replace(/'/g, "\\'");
+                    const fileIdAttr = _sysEscapeHtml(f.id || '');
+                    const fileNameAttr = _sysEscapeHtml(f.name || '');
                     return `
                     <div class="sys-backup-item ${idx === 0 ? 'is-latest' : ''}">
                         <div class="sys-backup-top-row">
                             <label class="sys-backup-check-wrap" title="Seleccionar copia">
-                                <input type="checkbox" class="backup-checkbox" value="${f.id}" data-name="${safeName}" onchange="toggleBulkDeleteBtn()">
+                                <input type="checkbox" class="backup-checkbox" value="${fileIdAttr}" data-file-id="${fileIdAttr}" data-name="${fileNameAttr}" onchange="toggleBulkDeleteBtn()">
                             </label>
                             <div class="sys-backup-meta">
                                 <div class="sys-backup-title-row">
-                                    <span class="sys-backup-name">${info.title}</span>
+                                    <span class="sys-backup-name">${_sysEscapeHtml(info.title)}</span>
                                     ${idx === 0 ? '<span class="sys-backup-latest-pill">Más reciente</span>' : ''}
                                 </div>
                                 <div class="sys-backup-sub">
-                                    ${info.subtitle ? `<span class="sys-backup-filename">${info.subtitle}</span>` : ''}
+                                    ${info.subtitle ? `<span class="sys-backup-filename">${_sysEscapeHtml(info.subtitle)}</span>` : ''}
                                     <span class="sys-backup-size-pill ${isSmallWarning ? 'is-warn' : ''}">${sizeStr}</span>
                                 </div>
                             </div>
                         </div>
                         <div class="sys-backup-actions-row">
-                            <button type="button" class="sys-backup-del-btn" onclick="handleDeleteRemoteFile('${f.id}', '${safeName}')">
+                            <button type="button" class="sys-backup-del-btn" data-file-id="${fileIdAttr}" data-file-name="${fileNameAttr}" onclick="handleDeleteRemoteFile(this.dataset.fileId, this.dataset.fileName)">
                                 <span class="material-icons-round">close</span>
                                 <span>Eliminar</span>
                             </button>
-                            <button type="button" class="sys-backup-restore-btn" onclick="handleRemoteRestore('${f.id}', '${safeName}')">
+                            <button type="button" class="sys-backup-restore-btn" data-file-id="${fileIdAttr}" data-file-name="${fileNameAttr}" onclick="handleRemoteRestore(this.dataset.fileId, this.dataset.fileName)">
                                 <span class="material-icons-round">cloud_download</span>
                                 <span>Restaurar copia</span>
                             </button>
@@ -639,14 +708,16 @@ async function handleDeleteRemoteFile(fileId, fileName) {
             url = DEFAULT_SCRIPT_URL;
             localStorage.setItem('apps_script_url', DEFAULT_SCRIPT_URL);
         }
-        const deleteUrl = `${url}${url.includes('?') ? '&' : '?'}action=delete&id=${fileId}`;
+        const deleteUrl = _buildAppsScriptUrl(url, { action: 'delete', id: fileId });
         
         // Mostrar carga temporal
         const container = document.getElementById('backupsListContainer');
-        const originalHtml = container.innerHTML;
         container.innerHTML = `<div style="text-align:center; padding: 4rem 0; color: #ef4444; font-weight: 700;">Eliminando de Drive...</div>`;
 
-        const response = await fetch(deleteUrl);
+        const response = await _fetchWithTimeout(deleteUrl, {}, 15000);
+        if (!response.ok) {
+            throw new Error(`Error HTTP ${response.status} al eliminar la copia.`);
+        }
         const text = await response.text();
         let result;
         try {
@@ -683,7 +754,11 @@ async function handleRemoteRestore(fileId, fileName) {
     
     try {
         console.log(`Solicitando descarga de backup ID: ${fileId} (${fileName})...`);
-        const response = await fetch(url + (url.includes('?') ? '&' : '?') + `action=get&id=${fileId}`);
+        const getUrl = _buildAppsScriptUrl(url, { action: 'get', id: fileId });
+        const response = await _fetchWithTimeout(getUrl, {}, 15000);
+        if (!response.ok) {
+            throw new Error(`Error HTTP ${response.status} al descargar la copia.`);
+        }
         const text = await response.text();
         let result;
         try {
@@ -746,14 +821,14 @@ async function handleExcelExport() {
     if (res.success) alert("Excel generado con éxito");
 }
 
-async function handleExcelDriveExport() {
+async function handleExcelDriveExport(btn = null) {
     if (!confirm("Se guardará una copia completa en formato Excel (con todos los pedidos, clientes y departamentos) directamente en Google Drive. ¿Continuar?")) return;
-    const btn = event ? (event.currentTarget || event.target) : null;
+    const safeBtn = (btn && btn.tagName === 'BUTTON') ? btn : null;
     let orig = '';
-    if (btn) {
-        orig = btn.innerHTML;
-        btn.innerHTML = '<span class="material-icons-round animate-spin">sync</span> Subiendo Excel...';
-        btn.disabled = true;
+    if (safeBtn) {
+        orig = safeBtn.innerHTML;
+        safeBtn.innerHTML = '<span class="material-icons-round animate-spin">sync</span> Subiendo Excel...';
+        safeBtn.disabled = true;
     }
 
     try {
@@ -767,23 +842,29 @@ async function handleExcelDriveExport() {
     } catch (e) {
         alert("Error de conexión: " + e.message);
     } finally {
-        if (btn) {
-            btn.innerHTML = orig;
-            btn.disabled = false;
+        if (safeBtn) {
+            safeBtn.innerHTML = orig;
+            safeBtn.disabled = false;
         }
     }
 }
 
 async function handleExcelImport(input) {
-    if (!input.files || input.files.length === 0) return;
-    if (!confirm("Se reemplazarán todos los datos actuales por los del archivo. ¿Confirmar?")) return;
-    
-    const res = await dataManager.importBackupFromExcel(input.files[0]);
-    if (res.success) {
-        alert("Datos restaurados con éxito");
-        window.location.reload();
-    } else {
-        alert("Error al importar: " + res.message);
+    if (!input || !input.files || input.files.length === 0) return;
+    try {
+        if (!confirm("Se reemplazarán todos los datos actuales por los del archivo. ¿Confirmar?")) return;
+
+        const res = await dataManager.importBackupFromExcel(input.files[0]);
+        if (res.success) {
+            alert("Datos restaurados con éxito");
+            window.location.reload();
+        } else {
+            alert("Error al importar: " + res.message);
+        }
+    } catch (e) {
+        alert("Error al importar: " + (e.message || e));
+    } finally {
+        input.value = '';
     }
 }
 
@@ -792,6 +873,16 @@ function updateScriptUrl(url) {
     if (!url) return;
     localStorage.setItem('apps_script_url', url.trim());
     console.log("Script URL updated:", url);
+    checkConnectionStatus(true);
+}
+
+function updateScriptToken(token) {
+    const clean = String(token || '').trim();
+    if (clean) {
+        localStorage.setItem('apps_script_token', clean);
+    } else {
+        localStorage.removeItem('apps_script_token');
+    }
     checkConnectionStatus(true);
 }
 
@@ -819,16 +910,28 @@ async function checkConnectionStatus(isSilent = true) {
     }
 
     try {
-        const testUrl = url + (url.includes('?') ? '&' : '?') + "action=ping";
-        const response = await fetch(testUrl, { method: 'GET', cache: 'no-cache' });
+        const testUrl = _buildAppsScriptUrl(url, { action: 'ping' });
+        const response = await _fetchWithTimeout(testUrl, { method: 'GET', cache: 'no-cache' }, 15000);
         const text = await response.text();
+        const trimmed = (text || '').trim();
 
-        let isOk = response.ok;
-        if (text && text.trim().startsWith('{')) {
+        let json = null;
+        if (trimmed.startsWith('{')) {
             try {
-                const json = JSON.parse(text);
-                if (json.status === 'success' || json.success || json.pong) isOk = true;
-            } catch (e) {}
+                json = JSON.parse(trimmed);
+            } catch (e) {
+                json = null;
+            }
+        }
+
+        const isOk = Boolean(response.ok && json && (json.status === 'success' || json.success === true || json.pong === true));
+        if (!isOk) {
+            const detail = (json && json.message)
+                ? json.message
+                : (trimmed.startsWith('<')
+                    ? 'Respuesta HTML (revisa permisos o URL del script).'
+                    : `Respuesta inválida (HTTP ${response.status}).`);
+            throw new Error(detail);
         }
 
         if (statusEl) {
@@ -847,26 +950,26 @@ async function checkConnectionStatus(isSilent = true) {
                 <span style="color: #dc2626; font-weight: 800;">Error de conexión</span>
             `;
         }
-        if (!isSilent) alert("No se pudo alcanzar el script. Verifica la conexión o la URL.");
+        if (!isSilent) alert("No se pudo validar el enlace: " + (e.message || "Verifica la conexión, el token o la URL."));
         return false;
     }
 }
 
-async function testConnection() {
-    const btn = event ? (event.currentTarget || event.target) : null;
+async function testConnection(btn = null) {
+    const safeBtn = (btn && btn.tagName === 'BUTTON') ? btn : null;
     let originalContent = '';
-    if (btn) {
-        originalContent = btn.innerHTML;
-        btn.innerHTML = '<span class="material-icons-round animate-spin">sync</span>';
-        btn.disabled = true;
+    if (safeBtn) {
+        originalContent = safeBtn.innerHTML;
+        safeBtn.innerHTML = '<span class="material-icons-round animate-spin">sync</span>';
+        safeBtn.disabled = true;
     }
 
     try {
         await checkConnectionStatus(false);
     } finally {
-        if (btn) {
-            btn.innerHTML = originalContent;
-            btn.disabled = false;
+        if (safeBtn) {
+            safeBtn.innerHTML = originalContent;
+            safeBtn.disabled = false;
         }
     }
 }
@@ -999,11 +1102,18 @@ function injectManagementYearsModal() {
 
 function openManagementYearsModal() {
     injectManagementYearsModal();
-    document.getElementById('yearsModal').classList.add('open');
+    const modal = document.getElementById('yearsModal');
+    if (modal) {
+        modal.classList.add('open');
+        if (typeof window.initClearableInputs === 'function') {
+            window.initClearableInputs(modal);
+        }
+    }
 }
 
 function closeManagementYearsModal() {
-    document.getElementById('yearsModal').classList.remove('open');
+    const modal = document.getElementById('yearsModal');
+    if (modal) modal.classList.remove('open');
 }
 
 async function handleAddNewYear() {
@@ -1028,6 +1138,7 @@ window.handleExcelExport = handleExcelExport;
 window.handleExcelDriveExport = handleExcelDriveExport;
 window.handleExcelImport = handleExcelImport;
 window.updateScriptUrl = updateScriptUrl;
+window.updateScriptToken = updateScriptToken;
 window.checkConnectionStatus = checkConnectionStatus;
 window.testConnection = testConnection;
 window.openManagementYearsModal = openManagementYearsModal;
@@ -1057,35 +1168,51 @@ window.handleDeleteMultipleRemoteFiles = async function() {
     const checkboxes = Array.from(document.querySelectorAll('.backup-checkbox:checked'));
     if (checkboxes.length === 0) return;
     if (!confirm(`¿Seguro que quieres eliminar definitivamente ${checkboxes.length} copias de Google Drive?`)) return;
-    
+
+    const container = document.getElementById('backupsListContainer');
+    let failedCount = 0;
+
     try {
-        let url = localStorage.getItem('apps_script_url');
-        if (!url || url.includes('/edit')) {
-            url = DEFAULT_SCRIPT_URL;
-            localStorage.setItem('apps_script_url', DEFAULT_SCRIPT_URL);
+        const url = _getBackupScriptUrl();
+        if (container) {
+            container.innerHTML = `<div style="text-align:center; padding: 4rem 0; color: #ef4444; font-weight: 700;">Eliminando ${checkboxes.length} copias...</div>`;
         }
-        
-        const container = document.getElementById('backupsListContainer');
-        container.innerHTML = `<div style="text-align:center; padding: 4rem 0; color: #ef4444; font-weight: 700;">Eliminando ${checkboxes.length} copias...</div>`;
 
         for (let i = 0; i < checkboxes.length; i++) {
-            const fileId = checkboxes[i].value;
-            const deleteUrl = `${url}${url.includes('?') ? '&' : '?'}action=delete&id=${fileId}`;
-            await fetch(deleteUrl);
+            const fileId = checkboxes[i].dataset.fileId || checkboxes[i].value;
+            const deleteUrl = _buildAppsScriptUrl(url, { action: 'delete', id: fileId });
+            const response = await _fetchWithTimeout(deleteUrl, {}, 15000);
+            if (!response.ok) {
+                failedCount++;
+                continue;
+            }
+            const text = await response.text();
+            let result = null;
+            try {
+                result = JSON.parse(text);
+            } catch (jsonErr) {
+                failedCount++;
+                continue;
+            }
+            if (!(result && (result.status === 'success' || result.success))) {
+                failedCount++;
+            }
         }
 
-        container.innerHTML = `<div style="text-align:center; padding: 4rem 0; color: #64748b; font-weight: 700;">Actualizando lista...</div>`;
-        await new Promise(resolve => setTimeout(resolve, 900));
-        
-        const modal = document.getElementById('backupsModal');
-        if (modal) {
-            modal.classList.remove('open');
-            document.body.style.overflow = '';
+        if (failedCount > 0) {
+            alert(`Se completó el proceso con ${failedCount} ${failedCount === 1 ? 'error' : 'errores'} al eliminar copias.`);
         }
-        setTimeout(openBackupsModal, 300);
-        
     } catch (e) {
         alert("Error al eliminar múltiples copias: " + e.message);
+    } finally {
+        if (container) {
+            container.innerHTML = `<div style="text-align:center; padding: 4rem 0; color: #64748b; font-weight: 700;">Actualizando lista...</div>`;
+        }
+        await new Promise(resolve => setTimeout(resolve, 900));
+        const modal = document.getElementById('backupsModal');
+        if (modal && modal.classList.contains('open')) {
+            await openBackupsModal();
+        }
     }
 };
 

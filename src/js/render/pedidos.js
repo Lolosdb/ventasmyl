@@ -3,9 +3,15 @@
  */
 
 window.currentPedidosStatusFilter = window.currentPedidosStatusFilter || 'all';
+const PEDIDOS_PAGE_SIZE = 60;
+let _allSortedPedidos = [];
+let _pedidosVisibleLimit = PEDIDOS_PAGE_SIZE;
 
 function escapePedidosHtml(text) {
-    return String(text || '')
+    if (typeof window.escapeHtml === 'function') {
+        return window.escapeHtml(text);
+    }
+    return String(text ?? '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
@@ -65,6 +71,108 @@ function formatPedidoDayMonth(dateValue) {
     return `${day}/${month}`;
 }
 
+function _buildPedidoRowHtml(order) {
+    const totalFloat = parseFloat(order.amount) || 0;
+    const rawAmount = Math.round(totalFloat);
+    const amount = formatCurrency(rawAmount);
+    const noTampoAmt = Math.max(0, parseFloat(order.noTampoAmount) || 0);
+    const pendingTampoAmt = getOrderPendingTampoAmount(order);
+    const shortDate = formatPedidoShortDate(order.dateISO || order.date) || '--/--/--';
+    const cleanComment = String(order.comments || '').trim();
+    const sinTampoFull = formatPedidoShortDate(order.noTampo);
+    const sinTampoDM = formatPedidoDayMonth(order.noTampo);
+    const todoFull = formatPedidoShortDate(order.facturadoTodo);
+    const todoDM = formatPedidoDayMonth(order.facturadoTodo);
+
+    let statusType = 'almacen';
+    let statusClass = 'status-almacen';
+    let statusHtml = `<span class="pedido-status-badge status-almacen">Almacén</span>`;
+    let statusSearchLabel = 'Almacén';
+    let amountSubHtml = '';
+
+    if (order.facturadoTodo) {
+        statusType = 'servido';
+        statusClass = 'status-servido';
+        if (order.noTampo && sinTampoDM && todoDM) {
+            statusSearchLabel = `Sin tampo ${sinTampoDM} Tampo ${todoDM}`;
+            statusHtml = `<span class="pedido-status-badge status-servido">Sin tampo ${sinTampoDM} · Tampo ${todoDM}</span>`;
+        } else if (todoFull) {
+            statusSearchLabel = `Facturado ${todoFull}`;
+            statusHtml = `<span class="pedido-status-badge status-servido">Facturado · ${todoFull}</span>`;
+        } else {
+            statusSearchLabel = 'Facturado';
+            statusHtml = `<span class="pedido-status-badge status-servido">Facturado</span>`;
+        }
+    } else if (order.noTampo) {
+        statusType = 'tampo';
+        statusClass = 'status-tampo';
+        statusSearchLabel = `Sin Tampo ${sinTampoFull} Falta el Tampo`;
+        const sinTampoLabel = sinTampoFull
+            ? (noTampoAmt > 0
+                ? `Sin Tampo ${sinTampoFull} · ${formatCurrency(Math.round(noTampoAmt))}`
+                : `Sin Tampo ${sinTampoFull}`)
+            : '';
+        const sinTampoChip = sinTampoLabel
+            ? `<span class="pedido-status-badge status-tampo-soft">${sinTampoLabel}</span>`
+            : '';
+        statusHtml = `${sinTampoChip}<span class="pedido-status-badge status-tampo">Falta el Tampo</span>`;
+        if (noTampoAmt > 0) {
+            amountSubHtml = `<div class="p-amount-pending">Falta ${formatCurrency(Math.round(pendingTampoAmt))}</div>`;
+        }
+    }
+
+    const searchIndex = normalizePedidosSearch(
+        `${order.displayId || ''} ${order.shop || ''} ${shortDate} ${cleanComment} ${statusSearchLabel} ${rawAmount}`
+    );
+    const safeOrderIdArg = escapePedidosHtml(JSON.stringify(String(order.id ?? '')));
+
+    return `
+        <div class="pedido-row ${statusClass}" data-status="${statusType}" data-amount="${rawAmount}" data-search="${escapePedidosHtml(searchIndex)}" onclick="openEditOrderModal(${safeOrderIdArg})">
+            <div class="pedido-card-main">
+                <div class="pedido-card-top">
+                    <span class="pedido-num-pill">${escapePedidosHtml(order.displayId)}</span>
+                    <span class="p-shop">${escapePedidosHtml(order.shop)}</span>
+                </div>
+                <div class="pedido-card-meta">
+                    <span class="pedido-meta-date">
+                        <span class="material-icons-round">calendar_today</span>
+                        <span>${shortDate}</span>
+                    </span>
+                    ${statusHtml}
+                </div>
+                ${cleanComment ? `<div class="pedido-card-note">${escapePedidosHtml(cleanComment)}</div>` : ''}
+            </div>
+            <div class="p-amount-col">
+                <div class="p-amount">${amount}</div>
+                ${amountSubHtml}
+            </div>
+        </div>
+    `;
+}
+
+function _buildPedidosListContentHtml(ordersList, limit = null) {
+    if (!ordersList || ordersList.length === 0) {
+        return '<div class="text-center p-8 text-gray-400">No hay pedidos que coincidan</div>';
+    }
+    const effectiveLimit = (limit && limit > 0) ? Math.min(limit, ordersList.length) : ordersList.length;
+    const slice = ordersList.slice(0, effectiveLimit);
+    let html = slice.map(_buildPedidoRowHtml).join('');
+
+    if (limit && ordersList.length > effectiveLimit) {
+        const remaining = ordersList.length - effectiveLimit;
+        html += `
+            <div id="pedidosLoadMoreWrap" class="pedidos-load-more-wrap" style="padding: 8px 0 16px; text-align: center;">
+                <button type="button" class="btn-load-more-pedidos" onclick="loadMorePedidos()"
+                        style="width: 100%; min-height: 46px; border-radius: 14px; border: 1.5px solid #cbd5e1; background: #ffffff; color: #0284c7; font-size: 13.5px; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);">
+                    <span class="material-icons-round" style="font-size: 19px;">expand_more</span>
+                    <span>Mostrar más pedidos (${remaining} restantes)</span>
+                </button>
+            </div>
+        `;
+    }
+    return html;
+}
+
 async function renderPedidos(isBack = false) {
     if (typeof updateHistoryState === 'function') updateHistoryState('pedidos', isBack);
     const app = document.getElementById('app');
@@ -85,6 +193,9 @@ async function renderPedidos(isBack = false) {
         if (yearB !== yearA) return yearB - yearA;
         return (b.displayId || 0) - (a.displayId || 0);
     });
+
+    _allSortedPedidos = sortedOrders;
+    _pedidosVisibleLimit = PEDIDOS_PAGE_SIZE;
 
     let countAlmacen = 0, sumAlmacen = 0;
     let countTampo = 0, sumTampo = 0;
@@ -155,83 +266,7 @@ async function renderPedidos(isBack = false) {
     if (sortedOrders.length === 0) {
         contentHtml += '<div class="text-center p-8 text-gray-400">No hay pedidos registrados</div>';
     } else {
-        sortedOrders.forEach(order => {
-            const totalFloat = parseFloat(order.amount) || 0;
-            const rawAmount = Math.round(totalFloat);
-            const amount = formatCurrency(rawAmount);
-            const noTampoAmt = Math.max(0, parseFloat(order.noTampoAmount) || 0);
-            const pendingTampoAmt = getOrderPendingTampoAmount(order);
-            const shortDate = formatPedidoShortDate(order.dateISO || order.date) || '--/--/--';
-            const cleanComment = String(order.comments || '').trim();
-            const sinTampoFull = formatPedidoShortDate(order.noTampo);
-            const sinTampoDM = formatPedidoDayMonth(order.noTampo);
-            const todoFull = formatPedidoShortDate(order.facturadoTodo);
-            const todoDM = formatPedidoDayMonth(order.facturadoTodo);
-
-            let statusType = 'almacen';
-            let statusClass = 'status-almacen';
-            let statusHtml = `<span class="pedido-status-badge status-almacen">Almacén</span>`;
-            let statusSearchLabel = 'Almacén';
-            let amountSubHtml = '';
-
-            if (order.facturadoTodo) {
-                statusType = 'servido';
-                statusClass = 'status-servido';
-                if (order.noTampo && sinTampoDM && todoDM) {
-                    statusSearchLabel = `Sin tampo ${sinTampoDM} Tampo ${todoDM}`;
-                    statusHtml = `<span class="pedido-status-badge status-servido">Sin tampo ${sinTampoDM} · Tampo ${todoDM}</span>`;
-                } else if (todoFull) {
-                    statusSearchLabel = `Facturado ${todoFull}`;
-                    statusHtml = `<span class="pedido-status-badge status-servido">Facturado · ${todoFull}</span>`;
-                } else {
-                    statusSearchLabel = 'Facturado';
-                    statusHtml = `<span class="pedido-status-badge status-servido">Facturado</span>`;
-                }
-            } else if (order.noTampo) {
-                statusType = 'tampo';
-                statusClass = 'status-tampo';
-                statusSearchLabel = `Sin Tampo ${sinTampoFull} Falta el Tampo`;
-                const sinTampoLabel = sinTampoFull
-                    ? (noTampoAmt > 0
-                        ? `Sin Tampo ${sinTampoFull} · ${formatCurrency(Math.round(noTampoAmt))}`
-                        : `Sin Tampo ${sinTampoFull}`)
-                    : '';
-                const sinTampoChip = sinTampoLabel
-                    ? `<span class="pedido-status-badge status-tampo-soft">${sinTampoLabel}</span>`
-                    : '';
-                statusHtml = `${sinTampoChip}<span class="pedido-status-badge status-tampo">Falta el Tampo</span>`;
-                if (noTampoAmt > 0) {
-                    amountSubHtml = `<div class="p-amount-pending">Falta ${formatCurrency(Math.round(pendingTampoAmt))}</div>`;
-                }
-            }
-
-            const searchIndex = normalizePedidosSearch(
-                `${order.displayId || ''} ${order.shop || ''} ${shortDate} ${cleanComment} ${statusSearchLabel} ${rawAmount}`
-            );
-
-            contentHtml += `
-                <div class="pedido-row ${statusClass}" data-status="${statusType}" data-amount="${rawAmount}" data-search="${escapePedidosHtml(searchIndex)}" onclick="openEditOrderModal('${order.id}')">
-                    <div class="pedido-card-main">
-                        <div class="pedido-card-top">
-                            <span class="pedido-num-pill">${escapePedidosHtml(order.displayId)}</span>
-                            <span class="p-shop">${escapePedidosHtml(order.shop)}</span>
-                        </div>
-                        <div class="pedido-card-meta">
-                            <span class="pedido-meta-date">
-                                <span class="material-icons-round">calendar_today</span>
-                                <span>${shortDate}</span>
-                            </span>
-                            ${statusHtml}
-                        </div>
-                        ${cleanComment ? `<div class="pedido-card-note">${escapePedidosHtml(cleanComment)}</div>` : ''}
-                    </div>
-                    <div class="p-amount-col">
-                        <div class="p-amount">${amount}</div>
-                        ${amountSubHtml}
-                    </div>
-                </div>
-            `;
-        });
+        contentHtml += _buildPedidosListContentHtml(sortedOrders, _pedidosVisibleLimit);
     }
     contentHtml += '</div>';
 
@@ -251,6 +286,14 @@ async function renderPedidos(isBack = false) {
     if (window.activeCurrentNav) window.activeCurrentNav('pedidos');
 }
 
+function loadMorePedidos() {
+    _pedidosVisibleLimit += PEDIDOS_PAGE_SIZE;
+    const listEl = document.getElementById('pedidosList');
+    if (listEl) {
+        listEl.innerHTML = _buildPedidosListContentHtml(_allSortedPedidos, _pedidosVisibleLimit);
+    }
+}
+
 function setPedidosStatusFilter() {
     // Mantenido por compatibilidad: la lista completa se muestra siempre sin filtros de estado
     filterPedidos();
@@ -263,31 +306,54 @@ function filterPedidos() {
     // Usar utilidad global para el botón X
     toggleClearSearch('searchPedidosInput', 'clearPedidosSearchBtn');
 
-    let visibleCount = 0;
-    let visibleAmount = 0;
+    const listEl = document.getElementById('pedidosList');
+    const summaryBar = document.getElementById('pedidosFilterSummaryBar');
 
-    const rows = document.querySelectorAll('.pedido-row');
-    rows.forEach(row => {
-        const searchData = row.dataset.search || '';
-        const show = !filter || searchData.includes(filter);
-        row.classList.toggle('is-hidden', !show);
-        if (show) {
-            visibleCount++;
-            visibleAmount += parseFloat(row.getAttribute('data-amount')) || 0;
+    if (!filter) {
+        if (listEl) {
+            listEl.innerHTML = _allSortedPedidos.length === 0
+                ? '<div class="text-center p-8 text-gray-400">No hay pedidos registrados</div>'
+                : _buildPedidosListContentHtml(_allSortedPedidos, _pedidosVisibleLimit);
         }
+        if (summaryBar) summaryBar.style.display = 'none';
+        return;
+    }
+
+    const matching = _allSortedPedidos.filter(order => {
+        const shortDate = formatPedidoShortDate(order.dateISO || order.date) || '--/--/--';
+        const cleanComment = String(order.comments || '').trim();
+        const rawAmount = Math.round(parseFloat(order.amount) || 0);
+        const sinTampoFull = formatPedidoShortDate(order.noTampo);
+        const sinTampoDM = formatPedidoDayMonth(order.noTampo);
+        const todoFull = formatPedidoShortDate(order.facturadoTodo);
+        const todoDM = formatPedidoDayMonth(order.facturadoTodo);
+        let statusSearchLabel = 'Almacén';
+        if (order.facturadoTodo) {
+            statusSearchLabel = (order.noTampo && sinTampoDM && todoDM)
+                ? `Sin tampo ${sinTampoDM} Tampo ${todoDM}`
+                : (todoFull ? `Facturado ${todoFull}` : 'Facturado');
+        } else if (order.noTampo) {
+            statusSearchLabel = `Sin Tampo ${sinTampoFull} Falta el Tampo`;
+        }
+        const searchIndex = normalizePedidosSearch(
+            `${order.displayId || ''} ${order.shop || ''} ${shortDate} ${cleanComment} ${statusSearchLabel} ${rawAmount}`
+        );
+        return searchIndex.includes(filter);
     });
 
-    const summaryBar = document.getElementById('pedidosFilterSummaryBar');
+    if (listEl) {
+        listEl.innerHTML = _buildPedidosListContentHtml(matching, null);
+    }
+
+    const visibleCount = matching.length;
+    const visibleAmount = matching.reduce((acc, o) => acc + Math.round(parseFloat(o.amount) || 0), 0);
+
     if (summaryBar) {
-        if (filter) {
-            summaryBar.style.display = 'flex';
-            summaryBar.innerHTML = `
-                <span>Resultados: <strong>${visibleCount}</strong></span>
-                <span>Total: <strong style="color: #0284c7;">${formatCurrency(Math.round(visibleAmount))}</strong></span>
-            `;
-        } else {
-            summaryBar.style.display = 'none';
-        }
+        summaryBar.style.display = 'flex';
+        summaryBar.innerHTML = `
+            <span>Resultados: <strong>${visibleCount}</strong></span>
+            <span>Total: <strong style="color: #0284c7;">${formatCurrency(Math.round(visibleAmount))}</strong></span>
+        `;
     }
 }
 
@@ -336,13 +402,13 @@ function injectPedidoModals() {
                             <div class="order-field">
                                 <label class="order-form-label" for="orderId">Nº PEDIDO</label>
                                 <div class="order-input-wrapper">
-                                    <input type="number" id="orderId" class="order-input" placeholder="Auto" oninput="updateOrderModalSubtitle()" onkeydown="handleOrderFormEnter(event, 'orderClient')">
+                                    <input type="number" min="1" id="orderId" class="order-input" placeholder="Auto" required oninput="updateOrderModalSubtitle()" onkeydown="handleOrderFormEnter(event, 'orderClient')">
                                     <button type="button" class="btn-auto-plus" onclick="autoIncrementOrderNumber()" title="Siguiente número">+1</button>
                                 </div>
                             </div>
                         </div>
 
-                        <div class="order-field">
+                        <div class="order-field" id="orderClientFieldWrap">
                             <div class="order-field-head">
                                 <label class="order-form-label" for="orderClient">TIENDA / CLIENTE</label>
                                 <label class="order-new-client-pill" title="Marcar si es cliente nuevo">
@@ -355,24 +421,24 @@ function injectPedidoModals() {
                             </div>
                             <div class="pro-search-bar" style="margin-bottom: 0;">
                                 <span class="material-icons-round pro-search-icon">search</span>
-                                <input type="text" id="orderClient" class="pro-search-input" list="clientsListDatalist" placeholder="Buscar cliente o código..." required onkeydown="handleOrderFormEnter(event, 'orderAmount')" onkeyup="toggleClearSearch('orderClient', 'clearOrderClientBtn')" oninput="toggleClearSearch('orderClient', 'clearOrderClientBtn'); handleClientInputJump(this.value); updateOrderModalSubtitle()">
+                                <input type="text" id="orderClient" class="pro-search-input" autocomplete="off" placeholder="Buscar cliente o código..." required onkeydown="handleOrderFormEnter(event, 'orderAmount')" oninput="onOrderClientSearchInput(this.value)" onfocus="renderOrderClientSuggestions(this.value)">
                                 <input type="hidden" id="orderClientCode" value="">
                                 <div class="pro-search-actions">
-                                    <button type="button" id="clearOrderClientBtn" class="pro-search-clear-btn" style="display: none;" onclick="clearSearchField('orderClient', 'clearOrderClientBtn'); document.getElementById('orderClientCode').value = ''; updateOrderModalSubtitle(); document.getElementById('orderClient').focus();" title="Borrar texto">
+                                    <button type="button" id="clearOrderClientBtn" class="pro-search-clear-btn" style="display: none;" onclick="clearSearchField('orderClient', 'clearOrderClientBtn', () => { document.getElementById('orderClientCode').value = ''; updateOrderModalSubtitle(); hideOrderClientSuggestions(); });" title="Borrar texto">
                                         <span class="material-icons-round">close</span>
                                     </button>
-                                    <button type="button" class="pro-search-mic-btn" onclick="window.toggleVoiceDictation('orderClient', this, (val) => { handleClientInputJump(val); updateOrderModalSubtitle(); })" title="Dictar cliente">
+                                    <button type="button" class="pro-search-mic-btn" onclick="window.toggleVoiceDictation('orderClient', this, (val) => { onOrderClientSearchInput(val); })" title="Dictar cliente">
                                         <span class="material-icons-round">mic</span>
                                     </button>
                                 </div>
-                                <datalist id="clientsListDatalist"></datalist>
                             </div>
+                            <div id="orderClientSuggestions" class="order-client-suggestions" style="display: none;"></div>
                         </div>
 
                         <div class="order-field">
                             <label class="order-form-label" for="orderAmount">IMPORTE TOTAL</label>
                             <div class="order-currency-box">
-                                <input type="number" step="0.01" inputmode="decimal" id="orderAmount" class="order-input order-currency-input" placeholder="0" required oninput="syncOrderBillingUI()" onkeydown="handleOrderFormEnter(event, 'orderNoTampo')">
+                                <input type="number" step="1" inputmode="numeric" id="orderAmount" class="order-input order-currency-input" placeholder="0" required oninput="syncOrderBillingUI()" onkeydown="handleOrderFormEnter(event, 'orderNoTampo')">
                                 <span class="order-currency-unit">€</span>
                             </div>
                         </div>
@@ -404,7 +470,7 @@ function injectPedidoModals() {
                                 <div class="order-field">
                                     <label class="order-form-label" for="orderNoTampoAmount">IMPORTE FACTURADO SIN TAMPO (€)</label>
                                     <div class="order-currency-box">
-                                        <input type="number" step="0.01" min="0" inputmode="decimal" id="orderNoTampoAmount" class="order-input order-currency-input" placeholder="0" oninput="syncOrderBillingUI()" onkeydown="handleOrderFormEnter(event, 'orderFacturadoTodo')">
+                                        <input type="number" step="1" min="0" inputmode="numeric" id="orderNoTampoAmount" class="order-input order-currency-input" placeholder="0" oninput="syncOrderBillingUI()" onkeydown="handleOrderFormEnter(event, 'orderFacturadoTodo')">
                                         <span class="order-currency-unit">€</span>
                                     </div>
                                 </div>
@@ -493,7 +559,7 @@ function injectPedidoModals() {
                     <label class="form-label" style="color: #64748b; font-size: 11px;">CLIENTE / TIENDA</label>
                     <div class="pro-search-bar" style="margin-bottom: 0;">
                         <span class="material-icons-round pro-search-icon">storefront</span>
-                        <input type="text" id="exportFilterClient" class="pro-search-input" placeholder="Opcional: Filtrar por tienda" oninput="toggleClearSearch('exportFilterClient', 'clearExportClientBtn')" onkeyup="toggleClearSearch('exportFilterClient', 'clearExportClientBtn')">
+                        <input type="text" id="exportFilterClient" class="pro-search-input" placeholder="Opcional: Filtrar por tienda" oninput="toggleClearSearch('exportFilterClient', 'clearExportClientBtn')">
                         <div class="pro-search-actions">
                             <button type="button" id="clearExportClientBtn" class="pro-search-clear-btn" style="display: none;" onclick="clearSearchField('exportFilterClient', 'clearExportClientBtn')">
                                 <span class="material-icons-round">close</span>
@@ -509,7 +575,7 @@ function injectPedidoModals() {
                     <label class="form-label" style="color: #64748b; font-size: 11px;">POBLACIÓN / PROVINCIA</label>
                     <div class="pro-search-bar" style="margin-bottom: 0;">
                         <span class="material-icons-round pro-search-icon">place</span>
-                        <input type="text" id="exportFilterLocation" class="pro-search-input" placeholder="Opcional: Ej. Asturias, Madrid..." oninput="toggleClearSearch('exportFilterLocation', 'clearExportLocBtn')" onkeyup="toggleClearSearch('exportFilterLocation', 'clearExportLocBtn')">
+                        <input type="text" id="exportFilterLocation" class="pro-search-input" placeholder="Opcional: Ej. Asturias, Madrid..." oninput="toggleClearSearch('exportFilterLocation', 'clearExportLocBtn')">
                         <div class="pro-search-actions">
                             <button type="button" id="clearExportLocBtn" class="pro-search-clear-btn" style="display: none;" onclick="clearSearchField('exportFilterLocation', 'clearExportLocBtn')">
                                 <span class="material-icons-round">close</span>
@@ -551,8 +617,18 @@ function injectPedidoModals() {
     `;
     
     document.body.insertAdjacentHTML('beforeend', modalsHtml);
-    
-    // Poblar datalist de clientes
+
+    if (!window._orderClientOutsideListenerAttached) {
+        window._orderClientOutsideListenerAttached = true;
+        document.addEventListener('click', (e) => {
+            const wrap = document.getElementById('orderClientFieldWrap');
+            if (wrap && !wrap.contains(e.target)) {
+                hideOrderClientSuggestions();
+            }
+        });
+    }
+
+    // Cargar caché de clientes para el selector táctil
     refreshOrderClientsDatalist();
 }
 
@@ -602,8 +678,8 @@ function syncOrderBillingUI() {
 
     const hasNoTampo = !!(noTampoEl && noTampoEl.value);
     const hasFacturadoTodo = !!(facturadoTodoEl && facturadoTodoEl.value);
-    const totalAmount = parseFloat(amountEl ? amountEl.value : '') || 0;
-    const partialAmount = Math.max(0, parseFloat(noTampoAmountEl ? noTampoAmountEl.value : '') || 0);
+    const totalAmount = (typeof window.parseIntegerEuro === 'function' ? window.parseIntegerEuro(amountEl ? amountEl.value : '') : parseFloat(amountEl ? amountEl.value : '')) || 0;
+    const partialAmount = Math.max(0, (typeof window.parseIntegerEuro === 'function' ? window.parseIntegerEuro(noTampoAmountEl ? noTampoAmountEl.value : '') : parseFloat(noTampoAmountEl ? noTampoAmountEl.value : '')) || 0);
 
     if (clearNoTampoBtn) clearNoTampoBtn.style.display = hasNoTampo ? 'inline-flex' : 'none';
     if (clearTodoBtn) clearTodoBtn.style.display = hasFacturadoTodo ? 'inline-flex' : 'none';
@@ -653,24 +729,124 @@ function syncOrderBillingUI() {
 
 async function refreshOrderClientsDatalist() {
     const clients = await dataManager.getClients();
-    window._cachedOrderClients = clients;
-    const dl = document.getElementById('clientsListDatalist');
-    if (dl) {
-        dl.innerHTML = clients.map(c => `<option value="${(c.name || '').replace(/"/g, '&quot;')}" data-code="${c.code}">${c.code ? c.code + ' - ' + (c.location || '') : (c.location || '')}</option>`).join('');
-    }
+    window._cachedOrderClients = Array.isArray(clients) ? clients : [];
 }
 
-function openNewOrderModal() {
+function hideOrderClientSuggestions() {
+    const box = document.getElementById('orderClientSuggestions');
+    if (box) box.style.display = 'none';
+}
+
+function renderOrderClientSuggestions(query) {
+    const box = document.getElementById('orderClientSuggestions');
+    if (!box) return;
+
+    const q = normalizePedidosSearch(query);
+    if (!q) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+    }
+
+    const clients = Array.isArray(window._cachedOrderClients) ? window._cachedOrderClients : [];
+    const exactCode = (document.getElementById('orderClientCode')?.value || '').trim();
+
+    // Si ya hay un cliente exacto seleccionado con ese nombre y código, ocultar sugerencias
+    if (exactCode) {
+        const currentSelected = clients.find(c => String(c.code || '').trim() === exactCode);
+        if (currentSelected && normalizePedidosSearch(currentSelected.name) === q) {
+            box.style.display = 'none';
+            return;
+        }
+    }
+
+    const startsMatches = [];
+    const containsMatches = [];
+
+    for (let i = 0; i < clients.length; i++) {
+        const c = clients[i];
+        if (!c) continue;
+        const nameNorm = normalizePedidosSearch(c.name || '');
+        const codeNorm = normalizePedidosSearch(c.code || '');
+        const locNorm = normalizePedidosSearch(c.location || '');
+        const hay = `${codeNorm} ${nameNorm} ${locNorm}`;
+
+        if (!hay.includes(q)) continue;
+        if (nameNorm.startsWith(q) || codeNorm.startsWith(q)) {
+            startsMatches.push(c);
+        } else {
+            containsMatches.push(c);
+        }
+    }
+
+    const matches = startsMatches.concat(containsMatches).slice(0, 25);
+
+    if (matches.length === 0) {
+        box.innerHTML = `<div class="order-client-empty" style="padding: 12px 14px; font-size: 12.5px; color: #64748b; font-weight: 600;">No hay coincidencias. Se guardará como tienda libre.</div>`;
+        box.style.display = 'flex';
+        return;
+    }
+
+    box.innerHTML = matches.map(c => {
+        const codeStr = String(c.code || '').trim();
+        const nameStr = String(c.name || '').trim();
+        const locStr = String(c.location || '').trim();
+        const metaParts = [codeStr ? `#${codeStr}` : '', locStr].filter(Boolean).join(' · ');
+        return `
+            <button type="button"
+                    class="order-client-option"
+                    style="min-height: 46px;"
+                    data-code="${escapePedidosHtml(codeStr)}"
+                    data-name="${escapePedidosHtml(nameStr)}"
+                    onclick="selectOrderClientOption(this.dataset.code, this.dataset.name)">
+                <span class="order-client-option-name">${escapePedidosHtml(nameStr)}</span>
+                ${metaParts ? `<span class="order-client-option-meta">${escapePedidosHtml(metaParts)}</span>` : ''}
+            </button>
+        `;
+    }).join('');
+    box.style.display = 'flex';
+}
+
+function selectOrderClientOption(code, name) {
+    const clientInput = document.getElementById('orderClient');
+    const codeInput = document.getElementById('orderClientCode');
+    if (clientInput) clientInput.value = name || '';
+    if (codeInput) codeInput.value = code || '';
+    hideOrderClientSuggestions();
+    toggleClearSearch('orderClient', 'clearOrderClientBtn');
+    updateOrderModalSubtitle();
+}
+
+function onOrderClientSearchInput(val) {
+    toggleClearSearch('orderClient', 'clearOrderClientBtn');
+    const codeInput = document.getElementById('orderClientCode');
+    const clients = Array.isArray(window._cachedOrderClients) ? window._cachedOrderClients : [];
+    const normVal = normalizePedidosSearch(val);
+
+    let matched = null;
+    if (normVal) {
+        matched = clients.find(c => normalizePedidosSearch(c.name) === normVal || normalizePedidosSearch(c.code) === normVal) || null;
+    }
+    if (codeInput) {
+        codeInput.value = matched ? String(matched.code || '').trim() : '';
+    }
+
+    updateOrderModalSubtitle();
+    renderOrderClientSuggestions(val);
+}
+
+async function openNewOrderModal(options = {}) {
     injectPedidoModals();
     refreshOrderClientsDatalist();
     const modal = document.getElementById('newOrderModal');
-    modal.style.zIndex = '1250';
+    modal.style.zIndex = '';
     const form = document.getElementById('newOrderForm');
     form.reset();
     const codeInput = document.getElementById('orderClientCode');
     if (codeInput) codeInput.value = '';
     const partialInput = document.getElementById('orderNoTampoAmount');
     if (partialInput) partialInput.value = '';
+    hideOrderClientSuggestions();
     
     const btnDelete = document.getElementById('btnDeleteOrder');
     if (btnDelete) btnDelete.style.display = 'none';
@@ -689,8 +865,14 @@ function openNewOrderModal() {
     if (clearBtn) clearBtn.style.display = 'none';
     syncOrderBillingUI();
     updateOrderModalSubtitle();
-    if (typeof window.enhanceClearableInputs === 'function') {
+    if (typeof window.initClearableInputs === 'function') {
+        window.initClearableInputs(modal);
+    } else if (typeof window.enhanceClearableInputs === 'function') {
         window.enhanceClearableInputs(modal);
+    }
+
+    if (!options.skipAutoNumber) {
+        await autoIncrementOrderNumber({ focusClient: false });
     }
 }
 
@@ -704,7 +886,7 @@ async function openNewOrderForClient(clientCode) {
         closeClientDetailModal();
     }
 
-    openNewOrderModal();
+    await openNewOrderModal({ skipAutoNumber: true });
 
     const clientInput = document.getElementById('orderClient');
     const codeInput = document.getElementById('orderClientCode');
@@ -712,9 +894,10 @@ async function openNewOrderForClient(clientCode) {
     if (clientInput) clientInput.value = client.name || '';
     if (codeInput) codeInput.value = client.code || '';
     if (clearBtn) clearBtn.style.display = 'inline-flex';
+    hideOrderClientSuggestions();
 
     // Calcular automáticamente el siguiente Nº de pedido de este año
-    await autoIncrementOrderNumber();
+    await autoIncrementOrderNumber({ focusClient: false });
     updateOrderModalSubtitle();
 
     setTimeout(() => {
@@ -724,11 +907,13 @@ async function openNewOrderForClient(clientCode) {
 }
 
 function closeNewOrderModal() {
+    hideOrderClientSuggestions();
     const modal = document.getElementById('newOrderModal');
     if (modal) modal.classList.remove('open');
 }
 
-async function autoIncrementOrderNumber() {
+async function autoIncrementOrderNumber(options = {}) {
+    const focusClient = options.focusClient !== false;
     const orders = await dataManager.getOrders();
     const dateVal = document.getElementById('orderDate')?.value;
     const selectedYear = getYearFromDate(dateVal) || new Date().getFullYear();
@@ -739,10 +924,12 @@ async function autoIncrementOrderNumber() {
     const ids = ordersInYear.map(o => parseInt(o.displayId, 10) || 0);
     const nextId = ids.length > 0 ? Math.max(...ids) + 1 : 1;
     const input = document.getElementById('orderId');
-    input.value = nextId;
+    if (input) input.value = nextId;
     updateOrderModalSubtitle();
-    // Saltar automáticamente al siguiente campo
-    document.getElementById('orderClient').focus();
+    if (focusClient) {
+        const clientEl = document.getElementById('orderClient');
+        if (clientEl) clientEl.focus();
+    }
 }
 
 function handleOrderFormEnter(event, nextId) {
@@ -753,45 +940,31 @@ function handleOrderFormEnter(event, nextId) {
     }
 }
 
-function handleClientInputJump(val) {
-    const dl = document.getElementById('clientsListDatalist');
-    if (!dl) return;
-    const codeInput = document.getElementById('orderClientCode');
-    const clients = window._cachedOrderClients || [];
-    const lookup = dataManager.buildClientLookup(clients);
-    const matched = dataManager.resolveClientForOrder(val, lookup);
-
-    if (matched) {
-        if (codeInput) codeInput.value = matched.code || '';
-    } else if (codeInput) {
-        codeInput.value = '';
-    }
-
-    const options = Array.from(dl.options).map(o => o.value);
-    if (options.includes(val)) {
-        // La selección es válida, saltar a Importe
-        setTimeout(() => {
-            const amountInput = document.getElementById('orderAmount');
-            if (amountInput) amountInput.focus();
-        }, 100);
-    }
-}
-
 async function saveNewOrder() {
     const date = document.getElementById('orderDate').value;
     const rawShop = document.getElementById('orderClient').value.trim();
     const explicitCode = (document.getElementById('orderClientCode')?.value || '').trim();
-    const amount = parseFloat(document.getElementById('orderAmount').value);
-    const displayId = parseInt(document.getElementById('orderId').value);
+    const amountRaw = document.getElementById('orderAmount').value;
+    const amount = typeof window.parseIntegerEuro === 'function' ? window.parseIntegerEuro(amountRaw) : Math.round(parseFloat(String(amountRaw || '').replace(/\./g, '').replace(',', '.')));
+    const rawOrderId = (document.getElementById('orderId').value || '').trim();
+    const displayId = parseInt(rawOrderId, 10);
     const noTampo = document.getElementById('orderNoTampo').value;
-    const rawNoTampoAmount = parseFloat(document.getElementById('orderNoTampoAmount')?.value);
+    const rawNoTampoVal = document.getElementById('orderNoTampoAmount')?.value;
+    const rawNoTampoAmount = typeof window.parseIntegerEuro === 'function' ? window.parseIntegerEuro(rawNoTampoVal) : Math.round(parseFloat(String(rawNoTampoVal || '').replace(/\./g, '').replace(',', '.')));
     const noTampoAmount = (noTampo && !isNaN(rawNoTampoAmount) && rawNoTampoAmount > 0) ? rawNoTampoAmount : 0;
     const facturadoTodo = document.getElementById('orderFacturadoTodo').value;
     const comments = document.getElementById('orderComments').value;
     const isNewClient = document.getElementById('isNewClientSwitch').checked;
 
     if (!date || !rawShop || isNaN(amount)) {
-        alert('Por favor, rellena los campos obligatorios');
+        alert('Por favor, rellena los campos obligatorios (fecha, cliente e importe).');
+        return;
+    }
+
+    if (!rawOrderId || Number.isNaN(displayId) || displayId <= 0) {
+        alert('Por favor, introduce un Nº de pedido válido (número entero mayor que 0).');
+        const idEl = document.getElementById('orderId');
+        if (idEl) idEl.focus();
         return;
     }
 
@@ -819,14 +992,30 @@ async function saveNewOrder() {
     const clientCode = matchedClient ? String(matchedClient.code).trim() : null;
     const shop = matchedClient && matchedClient.name ? matchedClient.name.trim() : rawShop;
 
-    const year = new Date(date).getFullYear();
+    const parsedDate = new Date(date);
+    const year = (typeof getYearFromDate === 'function' ? getYearFromDate(date) : null) || parsedDate.getFullYear();
+    if (!year || Number.isNaN(year) || Number.isNaN(parsedDate.getTime())) {
+        alert('La fecha del pedido no es válida.');
+        return;
+    }
     const compositeId = `${year}-${displayId}`;
+
+    const originalId = document.getElementById('orderId').dataset.originalId;
+    const existingTarget = await dataManager.getOrderById(compositeId);
+    if (existingTarget && (!originalId || originalId !== compositeId)) {
+        const existingShop = existingTarget.shop || 'Sin cliente';
+        if (!confirm(`Ya existe el pedido #${displayId} (${year}) de "${existingShop}". ¿Deseas sobrescribirlo?`)) {
+            const idEl = document.getElementById('orderId');
+            if (idEl) idEl.focus();
+            return;
+        }
+    }
     
     const orderData = {
         id: compositeId,
         displayId,
         date,
-        dateISO: new Date(date).toISOString(),
+        dateISO: parsedDate.toISOString(),
         shop,
         clientCode,
         amount,
@@ -838,12 +1027,10 @@ async function saveNewOrder() {
         persistedIsNewClient: isNewClient
     };
 
-    const originalId = document.getElementById('orderId').dataset.originalId;
+    await dataManager.createOrder(orderData);
     if (originalId && originalId !== compositeId) {
         await dataManager.deleteOrder(originalId);
     }
-
-    await dataManager.createOrder(orderData);
     closeNewOrderModal();
     if (window.currentView === 'mapa' && typeof renderMapa === 'function') {
         renderMapa(true);
@@ -861,7 +1048,8 @@ async function openEditOrderModal(orderId) {
     if (!order) return;
 
     const modal = document.getElementById('newOrderModal');
-    modal.style.zIndex = '1250';
+    modal.style.zIndex = '';
+    hideOrderClientSuggestions();
     modal.classList.add('open');
     
     const title = document.getElementById('orderModalTitle') || modal.querySelector('h2');
@@ -886,11 +1074,11 @@ async function openEditOrderModal(orderId) {
     document.getElementById('orderClient').value = currentShopName || '';
     const codeInput = document.getElementById('orderClientCode');
     if (codeInput) codeInput.value = currentClientCode;
-    document.getElementById('orderAmount').value = order.amount;
+    document.getElementById('orderAmount').value = Number.isFinite(Number(order.amount)) ? Math.round(Number(order.amount)) : '';
     document.getElementById('orderId').value = order.displayId;
     document.getElementById('orderId').dataset.originalId = order.id;
     document.getElementById('orderNoTampo').value = toInputDateValue(order.noTampo);
-    const partialVal = parseFloat(order.noTampoAmount) || 0;
+    const partialVal = Math.round(parseFloat(order.noTampoAmount) || 0);
     const partialInput = document.getElementById('orderNoTampoAmount');
     if (partialInput) partialInput.value = partialVal > 0 ? partialVal : '';
     document.getElementById('orderFacturadoTodo').value = toInputDateValue(order.facturadoTodo);
@@ -900,7 +1088,9 @@ async function openEditOrderModal(orderId) {
     toggleClearSearch('orderClient', 'clearOrderClientBtn');
     syncOrderBillingUI();
     updateOrderModalSubtitle();
-    if (typeof window.enhanceClearableInputs === 'function') {
+    if (typeof window.initClearableInputs === 'function') {
+        window.initClearableInputs(modal);
+    } else if (typeof window.enhanceClearableInputs === 'function') {
         window.enhanceClearableInputs(modal);
     }
 }
@@ -974,23 +1164,23 @@ async function previewPedidosReport() {
         const modal = document.getElementById('previewPedidosModal');
 
         let html = `
-            <div class="mb-6 flex gap-3">
-                <div class="flex-1 bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                    <p class="text-[9px] uppercase font-black tracking-widest text-slate-400 mb-1">Cant. Pedidos</p>
-                    <h3 class="text-xl font-black text-slate-800">${filtered.length}</h3>
+            <div class="report-preview-kpi-grid">
+                <div class="report-preview-kpi-card">
+                    <p class="report-preview-kpi-label">Cant. Pedidos</p>
+                    <h3 class="report-preview-kpi-val">${filtered.length}</h3>
                 </div>
-                <div class="flex-1 bg-blue-50/50 p-4 rounded-2xl border border-blue-100">
-                    <p class="text-[9px] uppercase font-black tracking-widest text-blue-400 mb-1">Total Periodo</p>
-                    <h3 class="text-xl font-black text-blue-700">${formatCurrency(Math.round(filtered.reduce((sum, o) => sum + (o.amount || 0), 0)))}</h3>
+                <div class="report-preview-kpi-card is-primary">
+                    <p class="report-preview-kpi-label">Total Periodo</p>
+                    <h3 class="report-preview-kpi-val">${formatCurrency(Math.round(filtered.reduce((sum, o) => sum + (o.amount || 0), 0)))}</h3>
                 </div>
             </div>
-            <div class="overflow-hidden rounded-xl border border-slate-100">
-                <table class="w-full text-xs" style="border-collapse: collapse;">
+            <div class="report-preview-table-wrap">
+                <table class="report-preview-table">
                     <thead>
-                        <tr class="bg-slate-800 text-white font-bold uppercase text-[9px] tracking-wider">
-                            <th class="p-3 text-left" style="width: 15%;">Nº</th>
-                            <th class="p-3 text-left" style="width: 60%;">TIENDA / CLIENTE</th>
-                            <th class="p-3 text-right" style="width: 25%;">IMPORTE</th>
+                        <tr>
+                            <th style="width: 18%; text-align: left;">Nº</th>
+                            <th style="width: 57%; text-align: left;">TIENDA / CLIENTE</th>
+                            <th style="width: 25%; text-align: right;">IMPORTE</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -998,16 +1188,16 @@ async function previewPedidosReport() {
 
         filtered.slice(0, 100).forEach(o => {
             html += `
-                <tr class="border-b border-slate-50 hover:bg-slate-50/50 transition-colors">
-                    <td class="p-3 font-bold text-slate-400" style="padding-right: 20px;">${o.displayId}</td>
-                    <td class="p-3 font-black text-slate-700 uppercase tracking-tight" style="padding-right: 20px;">${o.shop}</td>
-                    <td class="p-3 text-right font-black text-slate-900">${formatCurrency(Math.round(o.amount || 0))}</td>
+                <tr>
+                    <td style="font-weight: 700; color: #64748b;">${escapePedidosHtml(o.displayId)}</td>
+                    <td class="is-shop">${escapePedidosHtml(o.shop)}</td>
+                    <td class="is-amount">${formatCurrency(Math.round(o.amount || 0))}</td>
                 </tr>
             `;
         });
 
-        if (filtered.length > 100) html += `<tr><td colspan="3" class="p-4 text-center text-slate-400 italic">Previsualización limitada a los primeros 100 pedidos.</td></tr>`;
-        if (filtered.length === 0) html += `<tr><td colspan="3" class="p-12 text-center text-slate-400 font-bold">No hay pedidos registrados en estas fechas.</td></tr>`;
+        if (filtered.length > 100) html += `<tr><td colspan="3" style="padding: 12px; text-align: center; color: #64748b; font-style: italic;">Previsualización limitada a los primeros 100 pedidos.</td></tr>`;
+        if (filtered.length === 0) html += `<tr><td colspan="3" style="padding: 28px; text-align: center; color: #64748b; font-weight: 700;">No hay pedidos registrados en estas fechas.</td></tr>`;
 
         html += '</tbody></table></div>';
         content.innerHTML = html;
@@ -1053,38 +1243,40 @@ async function executeExportXlsx() {
         const ws = XLSX.utils.json_to_sheet(data);
         
         // Aplicar formatos profesionales idénticos al informe estratégico
-        const range = XLSX.utils.decode_range(ws['!ref']);
-        const colWidths = [];
+        if (ws && ws['!ref']) {
+            const range = XLSX.utils.decode_range(ws['!ref']);
+            const colWidths = [];
 
-        for (let C = range.s.c; C <= range.e.c; ++C) {
-            let maxWidth = 10;
-            for (let R = range.s.r; R <= range.e.r; ++R) {
-                const addr = XLSX.utils.encode_cell({ r: R, c: C });
-                if (!ws[addr]) continue;
-                
-                // Centrado total
-                ws[addr].s = {
-                    alignment: { horizontal: "center", vertical: "center" }
-                };
+            for (let C = range.s.c; C <= range.e.c; ++C) {
+                let maxWidth = 10;
+                for (let R = range.s.r; R <= range.e.r; ++R) {
+                    const addr = XLSX.utils.encode_cell({ r: R, c: C });
+                    if (!ws[addr]) continue;
+                    
+                    // Centrado total
+                    ws[addr].s = {
+                        alignment: { horizontal: "center", vertical: "center" }
+                    };
 
-                // Formato de número: Separador de miles (#,##0)
-                if (ws[addr].t === 'n') {
-                    ws[addr].z = '#,##0';
+                    // Formato de número: Separador de miles (#,##0)
+                    if (ws[addr].t === 'n') {
+                        ws[addr].z = '#,##0';
+                    }
+
+                    // Encabezados en negrita y color suave
+                    if (R === 0) {
+                        ws[addr].s.font = { bold: true };
+                        ws[addr].s.fill = { fgColor: { rgb: "F1F5F9" } };
+                        ws[addr].s.border = { bottom: { style: "thin" } };
+                    }
+
+                    const val = ws[addr].v ? String(ws[addr].v) : "";
+                    if (val.length > maxWidth) maxWidth = val.length;
                 }
-
-                // Encabezados en negrita y color suave
-                if (R === 0) {
-                    ws[addr].s.font = { bold: true };
-                    ws[addr].s.fill = { fgColor: { rgb: "F1F5F9" } };
-                    ws[addr].s.border = { bottom: { style: "thin" } };
-                }
-
-                const val = ws[addr].v ? String(ws[addr].v) : "";
-                if (val.length > maxWidth) maxWidth = val.length;
+                colWidths.push({ wch: maxWidth + 4 });
             }
-            colWidths.push({ wch: maxWidth + 4 });
+            ws['!cols'] = colWidths;
         }
-        ws['!cols'] = colWidths;
 
         XLSX.utils.book_append_sheet(wb, ws, "Base de Datos Pedidos");
         XLSX.writeFile(wb, `Informe_Pedidos_${start}_al_${end}.xlsx`);
@@ -1097,6 +1289,7 @@ async function executeExportXlsx() {
 
 // Globales
 window.renderPedidos = renderPedidos;
+window.loadMorePedidos = loadMorePedidos;
 window.filterPedidos = filterPedidos;
 window.setPedidosStatusFilter = setPedidosStatusFilter;
 window.openNewOrderModal = openNewOrderModal;
@@ -1106,6 +1299,11 @@ window.saveNewOrder = saveNewOrder;
 window.deleteCurrentOrder = deleteCurrentOrder;
 window.openEditOrderModal = openEditOrderModal;
 window.autoIncrementOrderNumber = autoIncrementOrderNumber;
+window.onOrderClientSearchInput = onOrderClientSearchInput;
+window.renderOrderClientSuggestions = renderOrderClientSuggestions;
+window.selectOrderClientOption = selectOrderClientOption;
+window.hideOrderClientSuggestions = hideOrderClientSuggestions;
+window.handleOrderFormEnter = handleOrderFormEnter;
 window.syncOrderBillingUI = syncOrderBillingUI;
 window.clearOrderDateField = clearOrderDateField;
 window.updateOrderModalSubtitle = updateOrderModalSubtitle;

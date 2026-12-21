@@ -28,12 +28,22 @@ let _ideasUserCoords = null;
 
 // ─── UTILIDADES DE FECHA Y TEXTO ───────────────────────────
 function escapeIdeasHtml(text) {
-    return String(text || '')
+    if (typeof window.escapeHtml === 'function') return window.escapeHtml(text);
+    return String(text ?? '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+}
+
+function getIdeasClientKey(c) {
+    if (!c) return '';
+    const code = c.code !== undefined && c.code !== null ? String(c.code).trim() : '';
+    if (code) return `code:${code}`;
+    const name = normIdeasText(c.name || c.client?.name || '');
+    const loc = normIdeasText(c.location || c.client?.location || '');
+    return `name:${name}|${loc}`;
 }
 
 function normIdeasText(str) {
@@ -179,9 +189,10 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
     const patterns = [];
 
     (clients || []).forEach(client => {
-        const codeKey = `code_${client.code}`;
+        const hasCode = client.code !== undefined && client.code !== null && String(client.code).trim() !== '';
+        const codeKey = hasCode ? `code_${String(client.code).trim()}` : '';
         const nameKey = `shop_${normalizeTextKey(client.name)}`;
-        const rawOrders = ordersByClientKey[codeKey] || ordersByClientKey[nameKey] || [];
+        const rawOrders = (codeKey && ordersByClientKey[codeKey]) || ordersByClientKey[nameKey] || [];
 
         const parsedOrders = rawOrders
             .map(o => ({
@@ -221,8 +232,8 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
             ? Math.max(0, Math.floor((today - lastVisitDate) / (1000 * 60 * 60 * 24)))
             : null;
 
-        const lat = parseFloat(client.lat);
-        const lng = parseFloat(client.lng);
+        const lat = parseFloat(String(client.lat ?? '').replace(',', '.'));
+        const lng = parseFloat(String(client.lng ?? '').replace(',', '.'));
         const hasGPS = !isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0;
 
         const pattern = {
@@ -634,33 +645,38 @@ function getCommercialZoneForClient(client, preferredRegion = '') {
     return null;
 }
 
+const REGION_ZONES_MAP = {
+    ASTURIAS: COMMERCIAL_ZONES_ASTURIAS,
+    CANTABRIA: COMMERCIAL_ZONES_CANTABRIA,
+    LEON: COMMERCIAL_ZONES_LEON,
+    GALICIA: COMMERCIAL_ZONES_GALICIA
+};
+
 function matchesRegion(provinceStr, locationStr, regionTarget) {
     if (!regionTarget) return true;
     const target = normIdeasText(regionTarget);
     const prov = normIdeasText(provinceStr);
     const loc = normIdeasText(locationStr);
 
+    const hasTownInZone = (zones) => {
+        if (!loc || !Array.isArray(zones)) return false;
+        return zones.some(z => Array.isArray(z.towns) && z.towns.some(t => hasExactPlaceTerm(loc, t)));
+    };
+
     if (target === 'ASTURIAS') {
-        return prov.includes('ASTUR') || hasExactPlaceTerm(loc, 'OVIEDO') || hasExactPlaceTerm(loc, 'GIJON') ||
-            hasExactPlaceTerm(loc, 'AVILES') || hasExactPlaceTerm(loc, 'VEGADEO') || hasExactPlaceTerm(loc, 'CASTROPOL') ||
-            hasExactPlaceTerm(loc, 'TAPIA') || hasExactPlaceTerm(loc, 'LLANES') || hasExactPlaceTerm(loc, 'MIERES');
+        return prov.includes('ASTUR') || hasTownInZone(REGION_ZONES_MAP.ASTURIAS);
     }
     if (target === 'CANTABRIA') {
-        return prov.includes('CANTABR') || hasExactPlaceTerm(loc, 'SANTANDER') ||
-            hasExactPlaceTerm(loc, 'TORRELAVEGA') || hasExactPlaceTerm(loc, 'PANES') || hasExactPlaceTerm(loc, 'LAREDO');
+        return prov.includes('CANTABR') || hasTownInZone(REGION_ZONES_MAP.CANTABRIA);
     }
     if (target === 'LEON') {
-        return prov.includes('LEON') || prov.includes('PALENC') ||
-            hasExactPlaceTerm(loc, 'PONFERRADA') || hasExactPlaceTerm(loc, 'ASTORGA');
+        return prov.includes('LEON') || prov.includes('PALENC') || hasTownInZone(REGION_ZONES_MAP.LEON);
     }
     if (target === 'GALICIA') {
         return prov.includes('GALIC') || prov.includes('LUGO') || prov.includes('CORUN') ||
             prov.includes('OURENS') || prov.includes('PONTEVEDR') ||
             hasExactPlaceTerm(loc, 'SANTIAGO') || hasExactPlaceTerm(loc, 'VIGO') ||
-            hasExactPlaceTerm(loc, 'RIBADEO') || hasExactPlaceTerm(loc, 'FOZ') ||
-            hasExactPlaceTerm(loc, 'VIVEIRO') || hasExactPlaceTerm(loc, 'BURELA') ||
-            hasExactPlaceTerm(loc, 'RINLO') || hasExactPlaceTerm(loc, 'SAN COSME') ||
-            hasExactPlaceTerm(loc, 'LOURENZA') || hasExactPlaceTerm(loc, 'LUGO');
+            hasTownInZone(REGION_ZONES_MAP.GALICIA);
     }
     return prov.includes(target) || loc.includes(target);
 }
@@ -738,7 +754,7 @@ function clusterByProximity(scoredClients, maxDistKm, preferredRegion = '') {
 
     for (const { zone, clients } of zoneMap.values()) {
         clients.sort((a, b) => b.score - a.score);
-        clients.forEach(c => assigned.add(c.code));
+        clients.forEach(c => assigned.add(getIdeasClientKey(c)));
         const locations = [...new Set(clients.map(c => (c.location || '').trim()).filter(Boolean))];
         clusters.push({
             id: zone.id,
@@ -751,28 +767,30 @@ function clusterByProximity(scoredClients, maxDistKm, preferredRegion = '') {
     }
 
     // 2. Clustering por GPS (10 km) para clientes fuera de zonas fijas
-    const unassignedGPS = scoredClients.filter(c => !assigned.has(c.code) && c.hasGPS);
+    const unassignedGPS = scoredClients.filter(c => !assigned.has(getIdeasClientKey(c)) && c.hasGPS);
     unassignedGPS.sort((a, b) => b.score - a.score);
 
     unassignedGPS.forEach(seedClient => {
-        if (assigned.has(seedClient.code)) return;
+        const seedKey = getIdeasClientKey(seedClient);
+        if (assigned.has(seedKey)) return;
 
         const seedLat = seedClient.lat;
         const seedLng = seedClient.lng;
         const seedLoc = normIdeasText(seedClient.location);
 
         const clusterClients = [seedClient];
-        assigned.add(seedClient.code);
+        assigned.add(seedKey);
 
         unassignedGPS.forEach(other => {
-            if (assigned.has(other.code)) return;
+            const otherKey = getIdeasClientKey(other);
+            if (assigned.has(otherKey)) return;
             const otherLoc = normIdeasText(other.location);
             const sameLocation = seedLoc && otherLoc && seedLoc === otherLoc;
             const dist = haversineKm(seedLat, seedLng, other.lat, other.lng);
 
             if (sameLocation || dist <= maxDistKm) {
                 clusterClients.push(other);
-                assigned.add(other.code);
+                assigned.add(otherKey);
             }
         });
 
@@ -780,7 +798,7 @@ function clusterByProximity(scoredClients, maxDistKm, preferredRegion = '') {
         const primaryLoc = locations[0] || seedClient.province || 'Zona';
 
         clusters.push({
-            id: `gps_${seedClient.code}`,
+            id: `gps_${seedKey}`,
             seed: seedClient,
             clients: clusterClients,
             label: primaryLoc,
@@ -790,7 +808,7 @@ function clusterByProximity(scoredClients, maxDistKm, preferredRegion = '') {
     });
 
     // 3. Resto por localidad normalizada
-    const remaining = scoredClients.filter(c => !assigned.has(c.code));
+    const remaining = scoredClients.filter(c => !assigned.has(getIdeasClientKey(c)));
     if (remaining.length > 0) {
         const byLoc = {};
         remaining.forEach(c => {
@@ -802,7 +820,7 @@ function clusterByProximity(scoredClients, maxDistKm, preferredRegion = '') {
 
         Object.values(byLoc).forEach(group => {
             group.clients.sort((a, b) => b.score - a.score);
-            group.clients.forEach(c => assigned.add(c.code));
+            group.clients.forEach(c => assigned.add(getIdeasClientKey(c)));
             clusters.push({
                 id: `loc_${normIdeasText(group.name)}`,
                 seed: group.clients[0],
@@ -855,9 +873,9 @@ function generateVisitPlan(clusters, numDays, stopsPerDay, mode = 'priority', al
             const activeSelected = sortedClusterClients.slice(0, activeSlots);
 
             selectedClients = [...activeSelected, ...chosenProspects];
-            const usedCodes = new Set(selectedClients.map(c => String(c.code)));
+            const usedKeys = new Set(selectedClients.map(getIdeasClientKey));
             reserveClients = [
-                ...sortedClusterClients.filter(c => !usedCodes.has(String(c.code))),
+                ...sortedClusterClients.filter(c => !usedKeys.has(getIdeasClientKey(c))),
                 ...zoneProspects.slice(maxProspects)
             ];
         } else {
@@ -884,40 +902,61 @@ function generateVisitPlan(clusters, numDays, stopsPerDay, mode = 'priority', al
     return plan;
 }
 
-// ─── PERSISTENCIA DEL ÚLTIMO PLAN DEL DÍA ──────────────────
+// ─── PERSISTENCIA DEL ÚLTIMO PLAN DEL DÍA (localStorage diario) ──
+function getIdeasPlanStorageKey(dateISO = getTodayLocalISO()) {
+    return `${IDEAS_PLAN_STORAGE_KEY}_${dateISO}`;
+}
+
+function cleanupOldIdeasPlanStorage(keepDateISO = getTodayLocalISO()) {
+    try {
+        const keepKey = getIdeasPlanStorageKey(keepDateISO);
+        const prefix = `${IDEAS_PLAN_STORAGE_KEY}_`;
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k && (k === IDEAS_PLAN_STORAGE_KEY || (k.startsWith(prefix) && k !== keepKey))) {
+                localStorage.removeItem(k);
+            }
+        }
+        sessionStorage.removeItem(IDEAS_PLAN_STORAGE_KEY);
+    } catch (e) {}
+}
+
 function saveIdeasPlanState(plan, meta) {
     try {
-        // Guardar versión ligera sin objetos pesados redundantes
+        const todayISO = getTodayLocalISO();
+        cleanupOldIdeasPlanStorage(todayISO);
         const compactPlan = (plan || []).map(day => ({
             dayNumber: day.dayNumber,
             zone: day.zone,
             subzone: day.subzone,
             potentialAmount: day.potentialAmount,
             totalClients: day.totalClients,
-            clientCodes: day.clients.map(c => String(c.code)),
-            reserveCodes: (day.reserveClients || []).map(c => String(c.code)),
-            visitedCodes: day.clients.filter(c => c.visitedToday).map(c => String(c.code)),
-            distancesByCode: Object.fromEntries(
-                day.clients.filter(c => c.distanceKm !== undefined).map(c => [String(c.code), c.distanceKm])
+            clientKeys: day.clients.map(getIdeasClientKey),
+            reserveKeys: (day.reserveClients || []).map(getIdeasClientKey),
+            visitedKeys: day.clients.filter(c => c.visitedToday).map(getIdeasClientKey),
+            distancesByKey: Object.fromEntries(
+                day.clients.filter(c => c.distanceKm !== undefined).map(c => [getIdeasClientKey(c), c.distanceKm])
             )
         }));
-        sessionStorage.setItem(IDEAS_PLAN_STORAGE_KEY, JSON.stringify({
-            dateISO: getTodayLocalISO(),
+        localStorage.setItem(getIdeasPlanStorageKey(todayISO), JSON.stringify({
+            dateISO: todayISO,
             meta,
             plan: compactPlan
         }));
     } catch (e) {
-        console.warn('No se pudo guardar estado temporal de Ideas:', e);
+        console.warn('No se pudo guardar estado diario de Ideas:', e);
     }
 }
 
 function loadSavedIdeasPlanState() {
     try {
-        const raw = sessionStorage.getItem(IDEAS_PLAN_STORAGE_KEY);
+        const todayISO = getTodayLocalISO();
+        cleanupOldIdeasPlanStorage(todayISO);
+        const raw = localStorage.getItem(getIdeasPlanStorageKey(todayISO));
         if (!raw) return null;
         const parsed = JSON.parse(raw);
-        if (!parsed || parsed.dateISO !== getTodayLocalISO()) {
-            sessionStorage.removeItem(IDEAS_PLAN_STORAGE_KEY);
+        if (!parsed || parsed.dateISO !== todayISO) {
+            localStorage.removeItem(getIdeasPlanStorageKey(todayISO));
             return null;
         }
         return parsed;
@@ -928,7 +967,8 @@ function loadSavedIdeasPlanState() {
 
 function clearSavedIdeasPlanState() {
     try {
-        sessionStorage.removeItem(IDEAS_PLAN_STORAGE_KEY);
+        localStorage.removeItem(getIdeasPlanStorageKey(getTodayLocalISO()));
+        cleanupOldIdeasPlanStorage('');
     } catch (e) {}
 }
 
@@ -1100,7 +1140,7 @@ function renderIdeasRadarGrid(scoredPatterns) {
 
     const stats = buildRegionRadarStats(scoredPatterns);
     grid.innerHTML = stats.map(st => `
-        <button type="button" class="ideas-radar-card ${_ideasSelectedRegion === st.key ? 'is-selected' : ''}" onclick="quickGenerateForRegion('${st.key}')">
+        <button type="button" class="ideas-radar-card ${_ideasSelectedRegion === st.key ? 'is-selected' : ''}" data-region="${escapeIdeasHtml(st.key)}" onclick="quickGenerateForRegion(this.dataset.region)">
             <div class="ideas-radar-card-top">
                 <span class="ideas-radar-reg">${escapeIdeasHtml(st.label)}</span>
                 ${st.urgentCount > 0 ? `<span class="ideas-radar-urgent">${st.urgentCount} urg.</span>` : ''}
@@ -1112,20 +1152,29 @@ function renderIdeasRadarGrid(scoredPatterns) {
 }
 
 function restoreSavedPlanIntoView(saved, scoredPatterns) {
-    const byCode = new Map(scoredPatterns.map(p => [String(p.code), p]));
+    const byKey = new Map(scoredPatterns.map(p => [getIdeasClientKey(p), p]));
+    const byCode = new Map(scoredPatterns.filter(p => p.code !== undefined && p.code !== null && String(p.code).trim() !== '').map(p => [String(p.code), p]));
+    const resolvePattern = (keyOrCode) => byKey.get(String(keyOrCode)) || byCode.get(String(keyOrCode));
+
     const restoredPlan = saved.plan.map(day => {
-        const visitedSet = new Set(day.visitedCodes || []);
-        const distMap = day.distancesByCode || {};
-        const clients = (day.clientCodes || [])
-            .map(c => byCode.get(String(c)))
+        const visitedSet = new Set(day.visitedKeys || day.visitedCodes || []);
+        const distMap = day.distancesByKey || day.distancesByCode || {};
+        const clientKeys = day.clientKeys || day.clientCodes || [];
+        const reserveKeys = day.reserveKeys || day.reserveCodes || [];
+
+        const clients = clientKeys
+            .map(resolvePattern)
             .filter(Boolean)
-            .map(p => ({
-                ...p,
-                visitedToday: visitedSet.has(String(p.code)),
-                distanceKm: distMap[String(p.code)]
-            }));
-        const reserveClients = (day.reserveCodes || [])
-            .map(c => byCode.get(String(c)))
+            .map(p => {
+                const k = getIdeasClientKey(p);
+                return {
+                    ...p,
+                    visitedToday: visitedSet.has(k) || visitedSet.has(String(p.code)),
+                    distanceKm: distMap[k] !== undefined ? distMap[k] : distMap[String(p.code)]
+                };
+            });
+        const reserveClients = reserveKeys
+            .map(resolvePattern)
             .filter(Boolean);
 
         return {
@@ -1165,7 +1214,7 @@ function selectIdeasRegion(region) {
         btn.classList.toggle('active', btn.dataset.region === region);
     });
     document.querySelectorAll('#ideasRadarGrid .ideas-radar-card').forEach(card => {
-        card.classList.toggle('is-selected', card.getAttribute('onclick')?.includes(`'${region}'`));
+        card.classList.toggle('is-selected', card.dataset.region === region);
     });
 }
 
@@ -1434,8 +1483,13 @@ function renderIdeasPlanResults(plan, allScoredPatterns = [], mode = 'priority')
                                 : c.score >= 40 ? '#f59e0b'
                                 : '#64748b';
 
-                            const safeCode = String(c.code || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-                            const cleanPhone = (c.client?.phone || '').replace(/[^0-9]/g, '');
+                            const codeStr = String(c.code || '');
+                            const hasCode = codeStr.trim() !== '';
+                            const codeAttr = escapeIdeasHtml(codeStr);
+                            const rawPhone = String(c.client?.phone || c.client?.phone2 || '');
+                            const cleanCallPhone = rawPhone.replace(/[^\d+]/g, '');
+                            const cleanWaPhone = rawPhone.replace(/\D/g, '');
+                            const hasPhone = /\d{6,}/.test(cleanWaPhone);
 
                             // Badges de contexto comercial
                             const badges = [];
@@ -1460,10 +1514,12 @@ function renderIdeasPlanResults(plan, allScoredPatterns = [], mode = 'priority')
                                 badges.push(`<span class="ideas-tag is-dist">${c.distanceKm.toFixed(1)} km</span>`);
                             }
 
+                            const detailClickAttr = hasCode ? `data-client-code="${codeAttr}" onclick="openClientDetailModal(this.dataset.clientCode)"` : '';
+
                             return `
                                 ${locHeaderHtml}
                                 <div class="ideas-client-card ${c.visitedToday ? 'is-visited-card' : ''}">
-                                    <div class="ideas-client-top" onclick="openClientDetailModal('${safeCode}')">
+                                    <div class="ideas-client-top" ${detailClickAttr}>
                                         <div class="ideas-client-rank">${idx + 1}</div>
                                         <div class="ideas-client-main">
                                             <p class="ideas-client-name">${escapeIdeasHtml(c.name)}</p>
@@ -1476,7 +1532,7 @@ function renderIdeasPlanResults(plan, allScoredPatterns = [], mode = 'priority')
                                         </div>
                                     </div>
 
-                                    <p class="ideas-client-reason" onclick="openClientDetailModal('${safeCode}')">
+                                    <p class="ideas-client-reason" ${detailClickAttr}>
                                         <span class="material-icons-round">lightbulb</span>
                                         <span>${escapeIdeasHtml(c.reason)}</span>
                                     </p>
@@ -1488,7 +1544,7 @@ function renderIdeasPlanResults(plan, allScoredPatterns = [], mode = 'priority')
                                         </p>
                                     ` : ''}
 
-                                    <div class="ideas-client-stats" onclick="openClientDetailModal('${safeCode}')">
+                                    <div class="ideas-client-stats" ${detailClickAttr}>
                                         <div class="ideas-stat">
                                             <span class="ideas-stat-label">Últ. pedido</span>
                                             <span class="ideas-stat-value">${lastDateStr}</span>
@@ -1520,26 +1576,27 @@ function renderIdeasPlanResults(plan, allScoredPatterns = [], mode = 'priority')
                                         })}
                                         ${window.renderCorpActionBtn({
                                             type: 'phone',
-                                            onclick: cleanPhone ? `window.location.href='tel:${cleanPhone}'` : '',
+                                            onclick: hasPhone ? `window.location.href=${JSON.stringify('tel:' + cleanCallPhone)}` : '',
                                             label: 'Llamar',
-                                            title: cleanPhone ? 'Llamar por teléfono' : 'Sin teléfono',
-                                            disabled: !cleanPhone,
+                                            title: hasPhone ? 'Llamar por teléfono' : 'Sin teléfono',
+                                            disabled: !hasPhone,
                                             compact: true
                                         })}
                                         ${window.renderCorpActionBtn({
                                             type: 'whatsapp',
-                                            onclick: cleanPhone ? `window.openAppWhatsApp('${cleanPhone}')` : '',
+                                            onclick: hasPhone ? `window.openAppWhatsApp(${JSON.stringify(cleanWaPhone)})` : '',
                                             label: 'Whatsapp',
-                                            title: cleanPhone ? 'Abrir Whatsapp' : 'Sin teléfono',
-                                            disabled: !cleanPhone,
+                                            title: hasPhone ? 'Abrir Whatsapp' : 'Sin teléfono',
+                                            disabled: !hasPhone,
                                             compact: true
                                         })}
                                         ${window.renderCorpActionBtn({
                                             type: 'visit',
-                                            onclick: `openIdeasQuickVisitModal('${safeCode}', ${day.dayNumber})`,
+                                            onclick: hasCode ? `openIdeasQuickVisitModal(${JSON.stringify(codeStr)}, ${day.dayNumber})` : '',
                                             label: 'Visitado',
-                                            title: c.visitedToday ? 'Visitado hoy' : 'Registrar visita rápida',
+                                            title: !hasCode ? 'Cliente sin código' : (c.visitedToday ? 'Visitado hoy' : 'Registrar visita rápida'),
                                             done: !!c.visitedToday,
+                                            disabled: !hasCode,
                                             compact: true
                                         })}
                                     </div>
@@ -1637,7 +1694,8 @@ function shareIdeasDayRoute(dayNumber) {
     text += `\n*Paradas (${day.clients.length}):*\n`;
 
     day.clients.forEach((c, idx) => {
-        const phoneStr = c.client?.phone ? ` (📞 ${c.client.phone})` : '';
+        const bestPhone = c.client?.phone || c.client?.phone2 || '';
+        const phoneStr = bestPhone ? ` (📞 ${bestPhone})` : '';
         const locStr = (c.location || c.province) ? ` — ${c.location || c.province}` : '';
         const statusStr = c.visitedToday ? ' ✅' : '';
         text += `\n${idx + 1}. *${c.name}*${locStr}${statusStr}\n   💡 ${c.reason}${phoneStr}\n`;
@@ -1646,11 +1704,11 @@ function shareIdeasDayRoute(dayNumber) {
     window.openAppWhatsApp('', text);
 }
 
-// ─── MODAL RÁPIDO PARA REGISTRAR VISITA DESDE IDEAS ─────────
+// ─── MODAL RÁPIDO PARA REGISTRAR VISITA DESDE IDEAS Y MAPA ──
 function injectIdeasVisitModal() {
     if (document.getElementById('ideasQuickVisitModal')) return;
     const html = `
-        <div id="ideasQuickVisitModal" class="modal-overlay" style="z-index: 1300;" onclick="if(event.target.id==='ideasQuickVisitModal') closeIdeasQuickVisitModal()">
+        <div id="ideasQuickVisitModal" class="modal-overlay" style="z-index: 2700;" onclick="if(event.target.id==='ideasQuickVisitModal') closeIdeasQuickVisitModal()">
             <div class="modal-content" style="max-width: 440px; width: 92%; border-radius: 22px; overflow: hidden;">
                 <div class="modal-header" style="background: linear-gradient(135deg, #0284c7 0%, #009ee3 100%); color: white; padding: 15px 18px;">
                     <div style="min-width: 0;">
@@ -1692,13 +1750,13 @@ function injectIdeasVisitModal() {
     document.body.insertAdjacentHTML('beforeend', html);
 }
 
-async function openIdeasQuickVisitModal(clientCode, dayNumber) {
+async function openIdeasQuickVisitModal(clientCode, dayNumber = null) {
     injectIdeasVisitModal();
     const client = await dataManager.getClientByCode(clientCode);
     if (!client) return alert('Cliente no encontrado');
 
     document.getElementById('ideasVisitClientCode').value = client.code;
-    document.getElementById('ideasVisitDayNum').value = dayNumber;
+    document.getElementById('ideasVisitDayNum').value = dayNumber !== null && dayNumber !== undefined ? String(dayNumber) : '';
     document.getElementById('ideasVisitModalClientName').textContent = client.name || '';
     document.getElementById('ideasVisitNoteInput').value = '';
     document.getElementById('ideasVisitAlertDays').value = '0';
@@ -1763,10 +1821,16 @@ async function confirmIdeasQuickVisit() {
         });
     }
 
-    const scored = await runIdeasAnalysis();
-    renderIdeasRadarGrid(scored);
-    if (_currentIdeasPlan) {
-        renderIdeasPlanResults(_currentIdeasPlan, scored, _ideasSelectedMode);
+    if (window.currentView === 'ideas') {
+        const scored = await runIdeasAnalysis();
+        renderIdeasRadarGrid(scored);
+        if (_currentIdeasPlan) {
+            renderIdeasPlanResults(_currentIdeasPlan, scored, _ideasSelectedMode);
+        }
+    } else if (window.currentView === 'mapa' && typeof window.renderMapa === 'function') {
+        window.renderMapa(true);
+    } else if (window.currentView === 'clientes' && typeof window.renderClientes === 'function') {
+        window.renderClientes(true);
     }
 
     if (window.showToast) {

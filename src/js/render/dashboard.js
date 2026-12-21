@@ -152,32 +152,39 @@ async function renderDash(isBack = false) {
     ).join(' · ');
 
     // --- Lógica de objetivos dinámicos (3% -> 4% -> 5%) ---
-    const th = stats.ventasMes.thresholds;
-    let activeTarget = th.p3;
+    const th = stats.ventasMes.thresholds || {};
+    const configuredTiers = [
+        { pct: 3, target: Number(th.p3) || 0 },
+        { pct: 4, target: Number(th.p4) || 0 },
+        { pct: 5, target: Number(th.p5) || 0 }
+    ].filter(t => t.target > 0);
+
+    let activeTarget = 0;
     let activeTierPct = 3;
     let activeLabel = 'Meta 3%';
+    let goalStatusLine = 'Sin objetivo configurado para este mes';
 
-    if (th.p4 > 0 && monthSales >= th.p4) {
-        activeTarget = th.p5;
-        activeTierPct = 5;
-        activeLabel = 'Meta 5%';
-    } else if (th.p3 > 0 && monthSales >= th.p3) {
-        activeTarget = th.p4;
-        activeTierPct = 4;
-        activeLabel = 'Meta 4%';
+    if (configuredTiers.length > 0) {
+        const nextTier = configuredTiers.find(t => monthSales < t.target);
+        if (nextTier) {
+            activeTarget = nextTier.target;
+            activeTierPct = nextTier.pct;
+            activeLabel = `Meta ${nextTier.pct}%`;
+            const missingForTarget = Math.max(0, activeTarget - monthSales);
+            goalStatusLine = `Faltan ${formatCurrency(Math.round(missingForTarget))} para alcanzar el ${activeTierPct}%`;
+        } else {
+            const maxTier = configuredTiers[configuredTiers.length - 1];
+            activeTarget = maxTier.target;
+            activeTierPct = maxTier.pct;
+            activeLabel = `Meta ${maxTier.pct}%`;
+            goalStatusLine = `¡Meta máxima ${maxTier.pct}% superada! (+${formatCurrency(Math.round(monthSales - maxTier.target))})`;
+        }
     }
 
     const rawPct = activeTarget > 0 ? Math.min((monthSales / activeTarget) * 100, 100) : 0;
     const currentProgressPercent = rawPct.toFixed(1);
     const hue = (rawPct / 100) * 120;
     const barColor = `hsl(${hue}, 82%, 44%)`;
-
-    const missingForTarget = Math.max(0, activeTarget - monthSales);
-    const goalStatusLine = activeTarget <= 0
-        ? 'Sin objetivo configurado para este mes'
-        : (activeTierPct === 5 && monthSales >= th.p5)
-            ? `¡Meta máxima 5% superada! (+${formatCurrency(Math.round(monthSales - th.p5))})`
-            : `Faltan ${formatCurrency(Math.round(missingForTarget))} para alcanzar el ${activeTierPct}%`;
 
     const remainingDays = getRemainingBusinessDays(currentDashDate);
     const prevYearSales = stats.ventasMes.totalAnterior || 0;
@@ -214,14 +221,14 @@ async function renderDash(isBack = false) {
 
     const mOrders = await dataManager.getOrders();
     const curMonthOrders = mOrders.filter(o => {
-        const d = new Date(o.dateISO);
-        return d.getMonth() === selectedMonth && d.getFullYear() === year;
+        const d = new Date(o.dateISO || o.date);
+        return !Number.isNaN(d.getTime()) && d.getMonth() === selectedMonth && d.getFullYear() === year;
     });
 
     const weeklyHtml = weeksList.map((w, i) => {
         const wTotal = curMonthOrders
             .filter(o => {
-                const day = new Date(o.dateISO).getDate();
+                const day = new Date(o.dateISO || o.date).getDate();
                 return day >= w.start && day <= w.end;
             })
             .reduce((sum, o) => sum + (parseFloat(o.amount) || 0), 0);
@@ -247,7 +254,7 @@ async function renderDash(isBack = false) {
         ? topClientes.map(c => _buildDashTopClientRowHtml(c, maxTopAmount)).join('')
         : `<div class="dash-empty-box">Sin pedidos registrados en ${monthLabelCap} ${year}</div>`;
 
-    let contentHtml = `<main class="dash-main fade-in-up">`;
+    let contentHtml = `<main class="dash-main">`;
 
     contentHtml += `
         <div class="dash-top-controls-row">
@@ -497,9 +504,9 @@ async function renderDash(isBack = false) {
     }, 500);
 }
 
-// Funciones de control del selector de fecha
+// Funciones de control del selector de fecha y objetivos
 window.changeDashMonth = function(offset) {
-    currentDashDate.setMonth(currentDashDate.getMonth() + offset);
+    currentDashDate = new Date(currentDashDate.getFullYear(), currentDashDate.getMonth() + offset, 1);
     renderDash();
 };
 
@@ -507,6 +514,14 @@ window.resetDashDate = function() {
     currentDashDate = new Date();
     renderDash();
 };
+
+function openGoalsModal() {
+    const selectedYear = currentDashDate.getFullYear();
+    if (typeof window.renderObjetivos === 'function') {
+        window.renderObjetivos(false, selectedYear);
+    }
+}
+window.openGoalsModal = openGoalsModal;
 
 
 function initCarouselDrag(selector) {
@@ -871,8 +886,17 @@ async function renderCalendar() {
 }
 
 function changeCalendarMonth(offset) {
-    currentCalendarDate.setMonth(currentCalendarDate.getMonth() + offset);
+    currentCalendarDate = new Date(currentCalendarDate.getFullYear(), currentCalendarDate.getMonth() + offset, 1);
     renderCalendar();
+}
+
+function _normalizeDashIsoDay(val) {
+    if (!val) return '';
+    const str = String(val).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
+    const d = new Date(str);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 async function viewDayOrders(dateKey, dayNumber) {
@@ -884,7 +908,7 @@ async function viewDayOrders(dateKey, dayNumber) {
 
     const container = document.getElementById('dayOrdersContainer');
     const orders = await dataManager.getOrders();
-    const dayOrders = orders.filter(o => o.dateISO === dateKey);
+    const dayOrders = orders.filter(o => _normalizeDashIsoDay(o.dateISO || o.date) === dateKey);
 
     if (dayOrders.length === 0) {
         container.style.display = 'none';
@@ -910,9 +934,10 @@ async function viewDayOrders(dateKey, dayNumber) {
     `;
     
     dayOrders.forEach(o => {
+        const safeIdArg = _escapeDashHtml(JSON.stringify(String(o.id ?? '')));
         html += `
-            <div class="day-order-item" onclick="closeCalendarModal(); openEditOrderModal('${o.id}')">
-                <div style="font-weight: 800; color: #1e293b; text-transform: uppercase;">${o.shop}</div>
+            <div class="day-order-item" onclick="closeCalendarModal(); openEditOrderModal(${safeIdArg})">
+                <div style="font-weight: 800; color: #1e293b; text-transform: uppercase;">${_escapeDashHtml(o.shop)}</div>
                 <div style="font-weight: 900; color: #0ea5e9;">${formatCurrency(Math.round(o.amount || 0))}</div>
             </div>
         `;
@@ -947,14 +972,19 @@ async function previewReport() {
         const lookup = dataManager.buildClientLookup(clients);
         const salesHistory = await dataManager.getSalesHistory();
         
-        const startD = new Date(start); 
+        const startD = new Date(start);
+        startD.setHours(0, 0, 0, 0);
         const endD = new Date(end);
+        endD.setHours(23, 59, 59, 999);
         
         const startPrev = new Date(startD); startPrev.setFullYear(startPrev.getFullYear() - 1);
         const prevYear = startPrev.getFullYear();
         const prevYearData = salesHistory[prevYear] || Array(12).fill(0);
 
-        const currentOrders = orders.filter(o => { const d = new Date(o.dateISO); return d >= startD && d <= endD; });
+        const currentOrders = orders.filter(o => {
+            const d = new Date(o.dateISO || o.date);
+            return !Number.isNaN(d.getTime()) && d >= startD && d <= endD;
+        });
         
         const ventasActual = currentOrders.reduce((s, o) => s + (o.amount || 0), 0);
         
@@ -977,30 +1007,30 @@ async function previewReport() {
         const avgTicket = totalOrders > 0 ? ventasActual / totalOrders : 0;
 
         let html = `
-            <div class="grid grid-cols-2 gap-3 mb-6">
-                <div class="bg-blue-50/50 p-4 rounded-2xl border border-blue-100">
-                    <p class="text-[9px] uppercase font-black tracking-widest text-blue-400 mb-1">Ventas Periodo</p>
-                    <h3 class="text-xl font-black text-blue-900">${formatCurrency(Math.round(ventasActual))}</h3>
-                    <div class="mt-1 flex items-center gap-1 ${diff >= 0 ? 'text-green-600' : 'text-red-500'} font-bold text-[10px]">
-                        <span class="material-icons-round text-xs">${diff >= 0 ? 'trending_up' : 'trending_down'}</span>
-                        ${crecimiento}% vs año ant.
+            <div class="report-preview-kpi-grid">
+                <div class="report-preview-kpi-card is-primary">
+                    <p class="report-preview-kpi-label">Ventas Periodo</p>
+                    <h3 class="report-preview-kpi-val">${formatCurrency(Math.round(ventasActual))}</h3>
+                    <div class="report-preview-kpi-trend ${diff >= 0 ? 'is-pos' : 'is-neg'}">
+                        <span class="material-icons-round">${diff >= 0 ? 'trending_up' : 'trending_down'}</span>
+                        <span>${crecimiento}% vs año ant.</span>
                     </div>
                 </div>
-                <div class="bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                    <p class="text-[9px] uppercase font-black tracking-widest text-slate-400 mb-1">Clientes Activos</p>
-                    <h3 class="text-xl font-black text-slate-800">${activeClients}</h3>
-                    <p class="text-[9px] font-bold text-slate-500 mt-1">Ticket medio: <span class="text-slate-800">${formatCurrency(Math.round(avgTicket))}</span></p>
+                <div class="report-preview-kpi-card">
+                    <p class="report-preview-kpi-label">Clientes Activos</p>
+                    <h3 class="report-preview-kpi-val">${activeClients}</h3>
+                    <p class="report-preview-kpi-sub">Ticket medio: <strong>${formatCurrency(Math.round(avgTicket))}</strong></p>
                 </div>
             </div>
             
-            <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3 px-1">Top Clientes en el periodo</p>
-            <div class="overflow-hidden rounded-xl border border-slate-100">
-                <table class="w-full text-xs" style="border-collapse: collapse;">
+            <p class="report-preview-section-title">Top Clientes en el periodo</p>
+            <div class="report-preview-table-wrap">
+                <table class="report-preview-table">
                     <thead>
-                        <tr class="bg-slate-800 text-white font-bold uppercase text-[9px] tracking-wider">
-                            <th class="p-3 text-left" style="width: 55%;">TIENDA</th>
-                            <th class="p-3 text-right" style="width: 25%;">IMPORTE</th>
-                            <th class="p-3 text-right" style="width: 20%;">PED.</th>
+                        <tr>
+                            <th style="width: 55%; text-align: left;">TIENDA</th>
+                            <th style="width: 25%; text-align: right;">IMPORTE</th>
+                            <th style="width: 20%; text-align: right;">PED.</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -1020,18 +1050,22 @@ async function previewReport() {
             .sort((a,b) => b.amount - a.amount)
             .slice(0, 15);
 
-        sorted.forEach(data => {
-            html += `
-                <tr class="border-b border-slate-50 hover:bg-slate-50/50 transition-colors">
-                    <td class="p-3 font-black text-slate-700 uppercase tracking-tight">${data.name}</td>
-                    <td class="p-3 text-right font-black text-slate-900">${formatCurrency(Math.round(data.amount))}</td>
-                    <td class="p-3 text-right text-slate-500 font-bold">${data.count}</td>
-                </tr>
-            `;
-        });
+        if (sorted.length === 0) {
+            html += `<tr><td colspan="3" style="padding: 20px; text-align: center; color: #64748b; font-weight: 700;">No hay pedidos registrados en este periodo.</td></tr>`;
+        } else {
+            sorted.forEach(data => {
+                html += `
+                    <tr>
+                        <td class="is-shop">${_escapeDashHtml(data.name || '')}</td>
+                        <td class="is-amount">${formatCurrency(Math.round(data.amount))}</td>
+                        <td class="is-count">${data.count}</td>
+                    </tr>
+                `;
+            });
+        }
 
         html += '</tbody></table></div>';
-        html += '<p class="text-[9px] text-center text-slate-400 mt-4 font-bold italic uppercase tracking-wider">💡 Descarga el Excel para ver el informe BI completo de 8 pestañas.</p>';
+        html += '<p class="report-preview-footnote">💡 Descarga el Excel para ver el informe BI completo de 8 pestañas.</p>';
         content.innerHTML = html;
     } catch (e) {
         console.error(e);
@@ -1199,6 +1233,7 @@ async function generateStrategicReport() {
         // APLICAR ESTILOS AVANZADOS A TODAS LAS HOJAS
         wb.SheetNames.forEach(name => {
             const ws = wb.Sheets[name];
+            if (!ws || !ws['!ref']) return;
             const range = XLSX.utils.decode_range(ws['!ref']);
             const colWidths = [];
 
@@ -1317,6 +1352,9 @@ async function openVisitNotesModal(filterMode = null, searchQuery = null) {
 
     modal.classList.add('open');
     document.body.classList.add('no-scroll');
+    if (typeof window.initClearableInputs === 'function') {
+        window.initClearableInputs(modal);
+    }
     await renderVisitNotesList();
 }
 
