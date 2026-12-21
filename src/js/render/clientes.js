@@ -6,6 +6,7 @@ const CLIENTS_PAGE_SIZE = 60;
 let _clientsVisibleLimit = CLIENTS_PAGE_SIZE;
 let _allClientesCache = [];
 let _allClientesLocTotals = {};
+let _selectedClientRegion = '';
 
 function getClientScriptUrl() {
     return localStorage.getItem('apps_script_url') || (typeof DEFAULT_SCRIPT_URL !== 'undefined' ? DEFAULT_SCRIPT_URL : (typeof GOOGLE_SCRIPT_URL !== 'undefined' ? GOOGLE_SCRIPT_URL : ''));
@@ -38,6 +39,7 @@ function refreshOriginViewAfterClientChange() {
 async function renderClientes(isBack = false) {
     if (!isBack) {
         _clientsVisibleLimit = CLIENTS_PAGE_SIZE;
+        _selectedClientRegion = '';
     }
     if (typeof updateHistoryState === 'function') updateHistoryState('clientes', isBack);
     const app = document.getElementById('app');
@@ -62,19 +64,11 @@ async function renderClientes(isBack = false) {
                 </button>
             </div>
 
-            <div class="pro-toolbar-sync-row">
-                <button type="button" class="pro-sync-btn is-excel" onclick="document.getElementById('clientImportInput').click()">
-                    <span class="material-icons-round">upload_file</span>
-                    <span>Importar Excel</span>
-                </button>
-                <button type="button" class="pro-sync-btn is-drive-down" onclick="handleDriveImport(this)">
-                    <span class="material-icons-round">cloud_download</span>
-                    <span>Bajar Drive</span>
-                </button>
-                <button type="button" class="pro-sync-btn is-drive-up" onclick="handleDriveExportClients(this)">
-                    <span class="material-icons-round">cloud_upload</span>
-                    <span>Subir Drive</span>
-                </button>
+            <div class="pro-toolbar-zones-row" role="group" aria-label="Filtrar por zona">
+                <button type="button" class="pro-zone-btn ${_selectedClientRegion === 'ASTURIAS' ? 'is-active' : ''}" data-region="ASTURIAS" onclick="toggleClientRegionFilter('ASTURIAS')">Asturias</button>
+                <button type="button" class="pro-zone-btn ${_selectedClientRegion === 'CANTABRIA' ? 'is-active' : ''}" data-region="CANTABRIA" onclick="toggleClientRegionFilter('CANTABRIA')">Cantabria</button>
+                <button type="button" class="pro-zone-btn ${_selectedClientRegion === 'LEON' ? 'is-active' : ''}" data-region="LEON" onclick="toggleClientRegionFilter('LEON')">León</button>
+                <button type="button" class="pro-zone-btn ${_selectedClientRegion === 'GALICIA' ? 'is-active' : ''}" data-region="GALICIA" onclick="toggleClientRegionFilter('GALICIA')">Galicia</button>
             </div>
 
             ${pendingCount > 0 ? `
@@ -89,7 +83,6 @@ async function renderClientes(isBack = false) {
                 </button>
             </div>
             ` : ''}
-            <input type="file" id="clientImportInput" accept=".xlsx, .xls" style="display: none;" onchange="handleClientImport(this)">
         </div>
 
         <div class="pro-search-bar mb-4">
@@ -156,6 +149,30 @@ async function renderClientes(isBack = false) {
     if (window.activeCurrentNav) window.activeCurrentNav('clientes');
 }
 
+function _matchesClientZoneFallback(client, regionTarget) {
+    if (!regionTarget) return true;
+    if (typeof window.matchesClientRegion === 'function') {
+        return window.matchesClientRegion(client?.province, client?.location, regionTarget);
+    }
+    const prov = _normSearchStr(client?.province || '');
+    const loc = _normSearchStr(client?.location || '');
+    if (regionTarget === 'ASTURIAS') return prov.includes('astur') || loc.includes('astur');
+    if (regionTarget === 'CANTABRIA') return prov.includes('cantabr') || loc.includes('cantabr');
+    if (regionTarget === 'LEON') return prov.includes('leon') || prov.includes('palenc') || loc.includes('leon');
+    if (regionTarget === 'GALICIA') return prov.includes('galic') || prov.includes('lugo') || prov.includes('corun') || prov.includes('ourens') || prov.includes('pontevedr');
+    return true;
+}
+
+function toggleClientRegionFilter(region) {
+    const next = (_selectedClientRegion === region) ? '' : String(region || '');
+    _selectedClientRegion = next;
+    document.querySelectorAll('.pro-zone-btn').forEach(btn => {
+        btn.classList.toggle('is-active', btn.dataset.region === _selectedClientRegion);
+    });
+    const inputEl = document.getElementById('clientSearchInput');
+    filterClients(inputEl ? inputEl.value : '');
+}
+
 function buildClientesListHtml(rawQuery = '') {
     if (!_allClientesCache || _allClientesCache.length === 0) {
         return {
@@ -166,18 +183,28 @@ function buildClientesListHtml(rawQuery = '') {
 
     const q = _normSearchStr(rawQuery);
     const isSearching = q.length > 0;
-    const matched = isSearching
-        ? _allClientesCache.filter(item => item.searchKey.includes(q))
+    const hasRegion = Boolean(_selectedClientRegion);
+    const isFiltered = isSearching || hasRegion;
+
+    const matched = isFiltered
+        ? _allClientesCache.filter(item => {
+            if (hasRegion && !_matchesClientZoneFallback(item.client, _selectedClientRegion)) return false;
+            if (isSearching && !item.searchKey.includes(q)) return false;
+            return true;
+        })
         : _allClientesCache;
 
     if (matched.length === 0) {
+        const emptyMsg = hasRegion && !isSearching
+            ? 'No hay clientes registrados en esta zona'
+            : 'No hay clientes que coincidan con tu búsqueda';
         return {
-            listHtml: '<div class="text-center p-8 text-secondary">No hay clientes que coincidan con tu búsqueda</div>',
+            listHtml: `<div class="text-center p-8 text-secondary">${emptyMsg}</div>`,
             loadMoreHtml: ''
         };
     }
 
-    const visibleItems = isSearching ? matched : matched.slice(0, _clientsVisibleLimit);
+    const visibleItems = isFiltered ? matched : matched.slice(0, _clientsVisibleLimit);
     const locGroups = [];
     const locGroupMap = new Map();
     visibleItems.forEach(item => {
@@ -196,7 +223,7 @@ function buildClientesListHtml(rawQuery = '') {
     let listHtml = '';
     locGroups.forEach(group => {
         const totalInGroup = _allClientesLocTotals[group.locKey] || group.items.length;
-        const countText = (isSearching || group.items.length !== totalInGroup)
+        const countText = (isFiltered || group.items.length !== totalInGroup)
             ? `${group.items.length}/${totalInGroup}`
             : String(totalInGroup);
 
@@ -260,7 +287,7 @@ function buildClientesListHtml(rawQuery = '') {
         listHtml += '</div>';
     });
 
-    const remaining = !isSearching ? Math.max(0, matched.length - visibleItems.length) : 0;
+    const remaining = !isFiltered ? Math.max(0, matched.length - visibleItems.length) : 0;
     const loadMoreHtml = remaining > 0
         ? `
             <div style="padding: 12px 0 4px;">
@@ -828,6 +855,13 @@ async function saveNewClient() {
     }
 }
 
+function _refreshViewAfterClientsSync() {
+    if (window.currentView === 'ajustes' && typeof window.renderAjustes === 'function') {
+        return window.renderAjustes(true);
+    }
+    return renderClientes(true);
+}
+
 async function handleClientImport(input) {
     if (!input.files || input.files.length === 0) return;
     try {
@@ -856,7 +890,7 @@ async function handleClientImport(input) {
                 msg += `\n\n🛡️ Se han respetado ${res.protectedPending} cambio(s) hecho(s) sin cobertura en el móvil.`;
             }
             alert(msg);
-            renderClientes();
+            _refreshViewAfterClientsSync();
         } else {
             alert("Error: " + res.message);
         }
@@ -879,11 +913,11 @@ async function handleFlushPendingClients(btn) {
         const syncedCount = res ? (res.flushed || res.synced || 0) : 0;
         if (res && res.success && syncedCount > 0) {
             alert(`✅ ¡Sincronización completada! Se han subido los ${syncedCount} cambio(s) pendientes a Google Drive.`);
-            renderClientes();
+            _refreshViewAfterClientsSync();
         } else if (res && res.pendingCount > 0) {
             alert(`⚠️ Aún no hay suficiente cobertura para conectar con Drive (${res.message || 'Sin respuesta'}). Tus cambios siguen guardados y protegidos en el móvil.`);
         } else {
-            renderClientes();
+            _refreshViewAfterClientsSync();
         }
     } catch (e) {
         alert("Error al sincronizar cambios pendientes: " + e.message);
@@ -896,8 +930,12 @@ async function handleFlushPendingClients(btn) {
 }
 
 window.onClientSyncQueueUpdated = function(remainingCount) {
-    if (window.currentView === 'clientes' && remainingCount === 0) {
-        renderClientes(true);
+    if (remainingCount === 0) {
+        if (window.currentView === 'clientes') {
+            renderClientes(true);
+        } else if (window.currentView === 'ajustes' && typeof window.renderAjustes === 'function') {
+            window.renderAjustes(true);
+        }
     }
 };
 
@@ -920,7 +958,7 @@ async function handleDriveImport(btnEl = null) {
                 msg += `\n\n🛡️ Tus ${res.protectedPending} cambio(s) hecho(s) en ruta se han conservado automáticamente (no han sido sobrescritos).`;
             }
             alert(msg);
-            renderClientes();
+            _refreshViewAfterClientsSync();
         } else {
             const currentClients = await dataManager.getClients();
             if (currentClients.length > 0 && confirm(`No se encontró el archivo de clientes en la carpeta "Copias seguridad App Gestión" (${res.message}).\n\n¿Quieres subir ahora tus ${currentClients.length} clientes actuales de la app para crear el Excel en esa carpeta de Drive?`)) {
@@ -928,7 +966,7 @@ async function handleDriveImport(btnEl = null) {
                 if (syncRes.success) {
                     await dataManager.clearPendingClientOps();
                     alert(`¡Listo! Se ha creado "Clientes_CON_COORDENADAS.xlsx" con ${syncRes.count} clientes dentro de la carpeta "Copias seguridad App Gestión".`);
-                    renderClientes();
+                    _refreshViewAfterClientsSync();
                 } else {
                     alert("Error al subir el Excel a Drive: " + syncRes.message);
                 }
@@ -970,7 +1008,7 @@ async function handleDriveExportClients(btnEl = null) {
         if (res.success) {
             await dataManager.clearPendingClientOps();
             alert(`¡Perfecto! Se han guardado ${res.count} clientes en "Clientes_CON_COORDENADAS.xlsx" dentro de la carpeta "Copias seguridad App Gestión".`);
-            renderClientes();
+            _refreshViewAfterClientsSync();
         } else {
             alert("Error al subir a Drive: " + res.message);
         }
@@ -1385,6 +1423,7 @@ async function saveQuickClientNotes(clientCode, isAutoFromVoice = false, source 
 window.renderClientes = renderClientes;
 window.filterClients = filterClients;
 window.clearClientSearch = clearClientSearch;
+window.toggleClientRegionFilter = toggleClientRegionFilter;
 window.showMoreClients = showMoreClients;
 window.openClientDetailModal = openClientDetailModal;
 window.closeClientDetailModal = closeClientDetailModal;

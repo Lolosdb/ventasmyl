@@ -1853,3 +1853,4 @@ window.openIdeasQuickVisitModal = openIdeasQuickVisitModal;
 window.closeIdeasQuickVisitModal = closeIdeasQuickVisitModal;
 window.selectIdeasVisitAlertOffset = selectIdeasVisitAlertOffset;
 window.confirmIdeasQuickVisit = confirmIdeasQuickVisit;
+window.matchesClientRegion = matchesRegion;

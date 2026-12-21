@@ -125,7 +125,7 @@ function getCommonHeaderHtml(title, options = {}) {
                         <span class="header-pending-count">${pendingCount}</span>
                     </button>
                     ${extraAction}
-                    <button class="icon-btn text-white" onclick="openNavMenu()">
+                    <button type="button" class="icon-btn text-white" onclick="openNavMenu()" aria-label="Abrir menú">
                         <span class="material-icons-round" style="font-size: 32px;">menu</span>
                     </button>
                 </div>
@@ -176,13 +176,18 @@ function openNavMenu() {
         menuOverlay.onclick = (e) => {
             if (e.target.id === 'navMenuOverlay') closeNavMenu();
         };
+        menuOverlay.innerHTML = renderNavMenuHTML();
+        menuOverlay.dataset.ready = '1';
         document.body.appendChild(menuOverlay);
+    } else if (!menuOverlay.dataset.ready) {
+        menuOverlay.innerHTML = renderNavMenuHTML();
+        menuOverlay.dataset.ready = '1';
     }
     menuOverlay.classList.remove('is-instant');
-    menuOverlay.innerHTML = renderNavMenuHTML();
-    void menuOverlay.offsetWidth;
-    menuOverlay.classList.add('open');
-    document.body.classList.add('no-scroll');
+    requestAnimationFrame(() => {
+        menuOverlay.classList.add('open');
+        document.body.classList.add('no-scroll');
+    });
 }
 
 function closeNavMenu(instant = false) {

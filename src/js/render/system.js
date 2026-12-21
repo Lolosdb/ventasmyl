@@ -71,6 +71,8 @@ async function renderAjustes(isBack = false) {
     const orders = await dataManager.getOrders();
     const clients = await dataManager.getClients();
     const visitNotes = typeof dataManager.getVisitNotes === 'function' ? await dataManager.getVisitNotes() : [];
+    const pendingClientOps = typeof dataManager.getPendingClientOps === 'function' ? await dataManager.getPendingClientOps() : [];
+    const pendingClientCount = Array.isArray(pendingClientOps) ? pendingClientOps.length : 0;
     const salesHistory = await dataManager.getSalesHistory();
     const configuredYears = Object.keys(salesHistory).sort((a, b) => a - b);
     const currentYearStr = String(new Date().getFullYear());
@@ -166,6 +168,41 @@ async function renderAjustes(isBack = false) {
                 <span>Subir copia Excel a Google Drive</span>
             </button>
             <input type="file" id="excelBackupInput" accept=".xlsx,.xls" style="display:none;" onchange="handleExcelImport(this)">
+        </section>
+    `;
+
+    // 2B. CLIENTES (EXCEL Y DRIVE) - ACENTO AZUL/ÍNDIGO
+    contentHtml += `
+        <section class="sys-pro-card sys-card-clients">
+            <div class="sys-card-head">
+                <div class="sys-card-head-left">
+                    <div class="sys-icon-box sys-icon-clients">
+                        <span class="material-icons-round">people</span>
+                    </div>
+                    <div>
+                        <h3 class="sys-card-title">Clientes (Excel y Drive)</h3>
+                        <p class="sys-card-subtitle">Importa o sincroniza tu lista de clientes</p>
+                    </div>
+                </div>
+                ${pendingClientCount > 0 ? `<span class="sys-clients-pending-badge">${pendingClientCount} pend.</span>` : ''}
+            </div>
+
+            <div class="sys-btn-grid-2">
+                <button type="button" class="sys-btn-secondary sys-btn-clients-down" onclick="handleDriveImport(this)">
+                    <span class="material-icons-round">cloud_download</span>
+                    <span>Bajar Drive</span>
+                </button>
+                <button type="button" class="sys-btn-primary sys-btn-clients-up" onclick="handleDriveExportClients(this)">
+                    <span class="material-icons-round">cloud_upload</span>
+                    <span>Subir Drive</span>
+                </button>
+            </div>
+
+            <button type="button" class="sys-btn-soft-clients" onclick="document.getElementById('clientImportInput').click()">
+                <span class="material-icons-round">upload_file</span>
+                <span>Importar Excel de Clientes</span>
+            </button>
+            <input type="file" id="clientImportInput" accept=".xlsx, .xls" style="display: none;" onchange="handleClientImport(this)">
         </section>
     `;
 
