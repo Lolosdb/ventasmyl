@@ -178,16 +178,21 @@ function openNavMenu() {
         };
         document.body.appendChild(menuOverlay);
     }
+    menuOverlay.classList.remove('is-instant');
     menuOverlay.innerHTML = renderNavMenuHTML();
-    setTimeout(() => {
-        menuOverlay.classList.add('open');
-        document.body.classList.add('no-scroll');
-    }, 10);
+    void menuOverlay.offsetWidth;
+    menuOverlay.classList.add('open');
+    document.body.classList.add('no-scroll');
 }
 
-function closeNavMenu() {
+function closeNavMenu(instant = false) {
     const menuOverlay = document.getElementById('navMenuOverlay');
     if (menuOverlay) {
+        if (instant) {
+            menuOverlay.classList.add('is-instant');
+        } else {
+            menuOverlay.classList.remove('is-instant');
+        }
         menuOverlay.classList.remove('open');
         document.body.classList.remove('no-scroll');
     }
@@ -226,7 +231,7 @@ function renderNavMenuHTML() {
         <div class="nav-menu-section">${sec.title}</div>
         <div class="nav-menu-group">
             ${sec.items.map(item => `
-                <button type="button" class="nav-menu-item tone-${item.tone}" onclick="closeNavMenu(); ${item.action};">
+                <button type="button" class="nav-menu-item tone-${item.tone}" onclick="closeNavMenu(true); ${item.action};">
                     <span class="nav-item-icon-box">
                         <span class="material-icons-round">${item.icon}</span>
                     </span>

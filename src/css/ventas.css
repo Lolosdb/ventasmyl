@@ -3,11 +3,11 @@
    ═══════════════════════════════════════════════════════════════════════════════ */
 
 .ana-wrapper {
-    flex: 0 0 auto;
+    flex: 1 1 auto;
     min-height: 0;
-    height: calc(100dvh - 144px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
-    max-height: calc(100dvh - 144px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
-    padding: 6px 8px 6px;
+    height: 100%;
+    max-height: 100%;
+    padding: 6px 8px;
     background: #f1f5f9;
     display: flex;
     flex-direction: column;
@@ -30,7 +30,7 @@
     flex: 1;
     min-height: 0;
     overflow-x: auto;
-    overflow-y: auto;
+    overflow-y: hidden;
     position: relative;
     -webkit-overflow-scrolling: touch;
 }
@@ -117,10 +117,9 @@
     min-width: 100px;
 }
 
-/* Filas mensuales */
+/* Filas mensuales: ajustadas para que Enero–Diciembre + TOTAL quepan sin scroll vertical */
 .ana-row {
     height: auto;
-    min-height: 42px;
 }
 
 .ana-row td {
@@ -163,8 +162,9 @@
     align-items: center;
     justify-content: center;
     width: 100%;
-    min-height: 40px;
-    padding: 3px 4px;
+    height: 100%;
+    min-height: 0;
+    padding: 1px 4px;
     border: none;
     background: transparent;
     border-radius: 8px;
@@ -185,8 +185,9 @@
     align-items: center;
     justify-content: center;
     width: 100%;
-    min-height: 40px;
-    padding: 3px 4px;
+    height: 100%;
+    min-height: 0;
+    padding: 1px 4px;
 }
 
 .ana-val-main {
@@ -342,33 +343,43 @@
 
 @media (max-width: 600px), (max-height: 820px) {
     .ana-table thead th {
-        padding: 7px 4px;
+        padding: 5px 4px;
     }
 
     .ana-row {
         height: auto;
-        min-height: 42px;
     }
 
     .ana-row td {
-        padding: 2px 3px;
+        padding: 1px 3px;
     }
 
     .ana-cell-btn,
     .ana-cell-static {
-        padding: 2px 3px;
-        gap: 1px;
+        padding: 1px 3px;
+        gap: 0;
     }
 
     .ana-val-main {
-        font-size: 0.8125rem;
-        line-height: 1.12;
+        font-size: 0.75rem;
+        line-height: 1.05;
     }
 
     .ana-delta-chip {
-        font-size: 0.6rem;
-        line-height: 1.05;
-        padding: 1px 5px;
+        font-size: 0.54rem;
+        line-height: 1.02;
+        padding: 0.5px 4px;
+        margin-top: 1px;
+    }
+
+    .ana-tier-box {
+        padding: 1.5px 5px;
+        gap: 1px;
+    }
+
+    .ana-base-sub {
+        font-size: 8px;
+        line-height: 1;
     }
 
     .ana-total-row td {

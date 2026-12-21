@@ -583,11 +583,10 @@ function renderAnalyticsTableView({ title, isBack, stateKey, scrollId, years, cu
     app.innerHTML = headerHtml + contentHtml;
     if (window.restoreScroll) window.restoreScroll();
 
-    setTimeout(() => {
-        const container = document.getElementById(scrollId);
-        if (!container) return;
+    const container = document.getElementById(scrollId);
+    if (container) {
         container.scrollLeft = preserveScrollLeft !== null ? preserveScrollLeft : container.scrollWidth;
-    }, 40);
+    }
 }
 
 // --- MODAL RÁPIDO DE EDICIÓN (VENTAS Y FACTURACIÓN) ---
@@ -741,6 +740,14 @@ async function saveAnalyticsEditModal() {
     }
 }
 
+function _buildYoYDeltaChip(val, prevVal, allowZeroVal = false) {
+    if (!(prevVal > 0)) return '';
+    if (!allowZeroVal && !(val > 0)) return '';
+    const diffPct = Math.round(((val - prevVal) / prevVal) * 100);
+    const cls = diffPct > 0 ? 'is-up' : (diffPct < 0 ? 'is-down' : 'is-flat');
+    return `<span class="ana-delta-chip ${cls}">${diffPct > 0 ? '+' : ''}${diffPct}%</span>`;
+}
+
 // --- VENTAS MENSUALES ---
 async function renderVentas(isBack = false, preserveScrollLeft = null) {
     const [history, allOrders] = await Promise.all([
@@ -780,15 +787,8 @@ async function renderVentas(isBack = false, preserveScrollLeft = null) {
         footerHtml: '',
         buildCellFn: (y, yIdx, mIdx) => {
             const val = gridValues[y][mIdx];
-            let deltaHtml = '';
-            if (yIdx > 0 && val > 0) {
-                const prevVal = gridValues[years[yIdx - 1]][mIdx];
-                if (prevVal > 0) {
-                    const diffPct = Math.round(((val - prevVal) / prevVal) * 100);
-                    const cls = diffPct > 0 ? 'is-up' : (diffPct < 0 ? 'is-down' : 'is-flat');
-                    deltaHtml = `<span class="ana-delta-chip ${cls}">${diffPct > 0 ? '+' : ''}${diffPct}%</span>`;
-                }
-            }
+            const prevVal = yIdx > 0 ? gridValues[years[yIdx - 1]][mIdx] : 0;
+            const deltaHtml = yIdx > 0 ? _buildYoYDeltaChip(val, prevVal, false) : '';
             const valHtml = val === 0
                 ? `<span class="ana-empty-dash">—</span>`
                 : `<span class="ana-val-main ${y === currentYear ? 'is-current-plain' : ''}">${anaFormatNoSymbol(val)}</span>`;
@@ -801,15 +801,8 @@ async function renderVentas(isBack = false, preserveScrollLeft = null) {
         },
         buildTotalCellFn: (y, yIdx) => {
             const total = totalsByYear[y];
-            let variationHtml = '';
-            if (yIdx > 0) {
-                const prevTotal = totalsByYear[years[yIdx - 1]];
-                if (prevTotal > 0) {
-                    const diff = Math.round(((total - prevTotal) / prevTotal) * 100);
-                    const cls = diff > 0 ? 'is-up' : (diff < 0 ? 'is-down' : 'is-flat');
-                    variationHtml = `<span class="ana-delta-chip ${cls}">${diff > 0 ? '+' : ''}${diff}%</span>`;
-                }
-            }
+            const prevTotal = yIdx > 0 ? totalsByYear[years[yIdx - 1]] : 0;
+            const variationHtml = yIdx > 0 ? _buildYoYDeltaChip(total, prevTotal, true) : '';
             return `
                 <div class="ana-total-stack">
                     <span class="ana-total-num ${y === currentYear ? 'is-current' : ''}">${anaFormatNoSymbol(total)}</span>
@@ -1279,15 +1272,6 @@ async function renderObjetivos(isBack = false, selectedYear = null) {
                                 class="v7-obj-year-btn ${y === targetYear ? 'is-active' : ''}"
                                 onclick="renderObjetivos(true, ${y})">${y}</button>
                     `).join('')}
-                    ${targetYear !== currentYear ? `
-                        <button type="button"
-                                class="v7-obj-copy-btn"
-                                style="border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(14, 165, 233, 0.18); color: #e0f2fe; border-radius: 999px; padding: 4px 10px; font-size: 11px; font-weight: 800; white-space: nowrap; cursor: pointer; flex-shrink: 0;"
-                                onclick="copyGoalsFromPreviousYear(${targetYear})"
-                                title="Copiar objetivos desde ${targetYear - 1}">
-                            Copiar de ${targetYear - 1}
-                        </button>
-                    ` : ''}
                 </div>
             </div>
 
@@ -1305,13 +1289,13 @@ async function renderObjetivos(isBack = false, selectedYear = null) {
                     <div class="v7-obj-row">
                         <div class="v7-month-name">${m}</div>
                         <div class="v7-col-val">
-                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-3" value="${formatInputPlainNumber(goals.data3[i])}" onfocus="this.select()" onchange="handleGoalUpdate(3, ${i}, this.value, ${targetYear}, this)">
+                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-3" value="${anaFormatNoSymbol(goals.data3[i])}" onfocus="this.select()" onchange="handleGoalUpdate(3, ${i}, this.value, ${targetYear}, this)">
                         </div>
                         <div class="v7-col-val">
-                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-4" value="${formatInputPlainNumber(goals.data4[i])}" onfocus="this.select()" onchange="handleGoalUpdate(4, ${i}, this.value, ${targetYear}, this)">
+                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-4" value="${anaFormatNoSymbol(goals.data4[i])}" onfocus="this.select()" onchange="handleGoalUpdate(4, ${i}, this.value, ${targetYear}, this)">
                         </div>
                         <div class="v7-col-val">
-                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-5" value="${formatInputPlainNumber(goals.data5[i])}" onfocus="this.select()" onchange="handleGoalUpdate(5, ${i}, this.value, ${targetYear}, this)">
+                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-5" value="${anaFormatNoSymbol(goals.data5[i])}" onfocus="this.select()" onchange="handleGoalUpdate(5, ${i}, this.value, ${targetYear}, this)">
                         </div>
                     </div>
                 `).join('')}
@@ -1338,7 +1322,7 @@ async function handleGoalUpdate(level, monthIdx, value, year = null, inputEl = n
     const targetYear = year !== null && year !== undefined ? parseInt(year, 10) : (window._objSelectedYear || new Date().getFullYear());
 
     if (inputEl) {
-        inputEl.value = formatInputPlainNumber(num);
+        inputEl.value = anaFormatNoSymbol(num);
     }
 
     await dataManager.updateGoal(level, monthIdx, num, targetYear);
@@ -1354,30 +1338,6 @@ async function handleGoalUpdate(level, monthIdx, value, year = null, inputEl = n
     } else {
         renderObjetivos(true, targetYear);
     }
-}
-
-async function copyGoalsFromPreviousYear(targetYear) {
-    const year = parseInt(targetYear, 10);
-    if (Number.isNaN(year)) return;
-    const prevYear = year - 1;
-    if (!confirm(`¿Copiar los objetivos mensuales de ${prevYear} a ${year}?`)) return;
-
-    const prevGoals = (await dataManager.getGoalsForYear(prevYear)) || (await dataManager.getDetailedGoals(prevYear));
-    if (!prevGoals || !prevGoals.data3) {
-        alert(`No se encontraron objetivos guardados para ${prevYear}.`);
-        return;
-    }
-
-    await dataManager.saveGoals({
-        data3: [...(prevGoals.data3 || Array(12).fill(0))],
-        data4: [...(prevGoals.data4 || Array(12).fill(0))],
-        data5: [...(prevGoals.data5 || Array(12).fill(0))]
-    }, year);
-
-    if (window.showToast) {
-        window.showToast(`Objetivos copiados de ${prevYear} a ${year}`);
-    }
-    renderObjetivos(true, year);
 }
 
 // --- FACTURACIÓN REAL ---
@@ -1415,9 +1375,12 @@ async function renderFactura(isBack = false, preserveScrollLeft = null) {
         currentYear,
         preserveScrollLeft,
         footerHtml: '',
-        buildCellFn: (y, _yIdx, mIdx) => {
+        buildCellFn: (y, yIdx, mIdx) => {
             const yearData = history[String(y)] || Array(12).fill(0);
             const val = parseFloat(yearData[mIdx]) || 0;
+            const prevYearData = yIdx > 0 ? (history[String(years[yIdx - 1])] || Array(12).fill(0)) : null;
+            const prevVal = prevYearData ? (parseFloat(prevYearData[mIdx]) || 0) : 0;
+            const deltaHtml = yIdx > 0 ? _buildYoYDeltaChip(val, prevVal, false) : '';
             const goals = goalsPerYear[y];
             const tier = getCommissionTierInfo(val, goals, mIdx);
 
@@ -1435,9 +1398,13 @@ async function renderFactura(isBack = false, preserveScrollLeft = null) {
                             <div class="ana-prog-fill" style="width:${tier.progressPct}%;"></div>
                         </div>
                     </div>
+                    ${deltaHtml}
                 `;
             } else {
-                innerHtml = `<span class="ana-val-main is-plain">${anaFormatNoSymbol(val)}</span>`;
+                innerHtml = `
+                    <span class="ana-val-main ${y === currentYear ? 'is-current-plain' : 'is-plain'}">${anaFormatNoSymbol(val)}</span>
+                    ${deltaHtml}
+                `;
             }
 
             return `
@@ -1446,18 +1413,28 @@ async function renderFactura(isBack = false, preserveScrollLeft = null) {
                 </button>
             `;
         },
-        buildTotalCellFn: (y) => {
+        buildTotalCellFn: (y, yIdx) => {
             const total = annualTotals[y] || 0;
+            const prevTotal = yIdx > 0 ? (annualTotals[years[yIdx - 1]] || 0) : 0;
+            const variationHtml = yIdx > 0 ? _buildYoYDeltaChip(total, prevTotal, true) : '';
             const annTier = getAnnualCommissionTier(total, goalsPerYear[y]);
             if (annTier) {
                 return `
-                    <div class="ana-total-tier-pill is-${annTier.tierKey}">
-                        <span class="ana-total-tier-val">${anaFormatNoSymbol(total)}</span>
-                        <span class="ana-total-tier-tag">${annTier.pct}%</span>
+                    <div class="ana-total-stack">
+                        <div class="ana-total-tier-pill is-${annTier.tierKey}">
+                            <span class="ana-total-tier-val">${anaFormatNoSymbol(total)}</span>
+                            <span class="ana-total-tier-tag">${annTier.pct}%</span>
+                        </div>
+                        ${variationHtml}
                     </div>
                 `;
             }
-            return `<span class="ana-total-num ${y === currentYear ? 'is-current' : ''}">${anaFormatNoSymbol(total)}</span>`;
+            return `
+                <div class="ana-total-stack">
+                    <span class="ana-total-num ${y === currentYear ? 'is-current' : ''}">${anaFormatNoSymbol(total)}</span>
+                    ${variationHtml}
+                </div>
+            `;
         }
     });
 }
@@ -1470,7 +1447,6 @@ async function handleFacturaUpdate(year, monthIdx, value, preserveScrollLeft = n
 
 window.renderObjetivos = renderObjetivos;
 window.handleGoalUpdate = handleGoalUpdate;
-window.copyGoalsFromPreviousYear = copyGoalsFromPreviousYear;
 window.renderFactura = renderFactura;
 window.handleFacturaUpdate = handleFacturaUpdate;
 window.openAnalyticsEditModal = openAnalyticsEditModal;

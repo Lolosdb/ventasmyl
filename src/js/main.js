@@ -11,15 +11,12 @@ window.viewScrollPositions = {};
 window.restoreScroll = function() {
     const app = document.getElementById('app');
     if (!app) return;
-    // Pequeño timeout para permitir que el DOM se repinte después del innerHTML
-    setTimeout(() => {
-        const targetView = window.currentView;
-        if (window.viewScrollPositions[targetView] !== undefined) {
-            app.scrollTop = window.viewScrollPositions[targetView];
-        } else {
-            app.scrollTop = 0;
-        }
-    }, 10);
+    const targetView = window.currentView;
+    if (window.viewScrollPositions[targetView] !== undefined) {
+        app.scrollTop = window.viewScrollPositions[targetView];
+    } else {
+        app.scrollTop = 0;
+    }
 };
 
 /**
