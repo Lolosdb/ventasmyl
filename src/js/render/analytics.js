@@ -1490,6 +1490,17 @@ async function renderComisiones(isBack = false) {
         annualFacturado[y] = invTotal;
     });
 
+    const commLegendHtml = `
+        <div class="ana-footer is-comm-footer">
+            <div class="ana-legend-items">
+                <span class="ana-legend-pill"><span class="ana-legend-dot is-t2"></span>2% (&lt; mín.)</span>
+                <span class="ana-legend-pill"><span class="ana-legend-dot is-t3"></span>3%</span>
+                <span class="ana-legend-pill"><span class="ana-legend-dot is-t4"></span>4%</span>
+                <span class="ana-legend-pill"><span class="ana-legend-dot is-t5"></span>5%</span>
+            </div>
+        </div>
+    `;
+
     renderAnalyticsTableView({
         title: 'Comisiones',
         isBack,
@@ -1497,7 +1508,7 @@ async function renderComisiones(isBack = false) {
         scrollId: 'comisionesScrollContainer',
         years,
         currentYear,
-        footerHtml: '',
+        footerHtml: commLegendHtml,
         buildCellFn: (y, _yIdx, mIdx) => {
             const goals = goalsPerYear[y];
             if (!goals) {
@@ -1511,12 +1522,9 @@ async function renderComisiones(isBack = false) {
             }
             return `
                 <div class="ana-cell-static">
-                    <div class="ana-tier-box is-${tier.tierKey}">
-                        <div class="ana-tier-top">
-                            <span class="ana-val-main">${anaFormatNoSymbol(tier.amount)}</span>
-                            <span class="ana-pct-badge">${tier.pct}%</span>
-                        </div>
-                        <span class="ana-base-sub">Base: ${anaFormatNoSymbol(val)}</span>
+                    <div class="ana-comm-pill is-${tier.tierKey}">
+                        <span class="ana-comm-val">${anaFormatNoSymbol(tier.amount)}</span>
+                        <span class="ana-comm-base">Base: ${anaFormatNoSymbol(val)}</span>
                     </div>
                 </div>
             `;

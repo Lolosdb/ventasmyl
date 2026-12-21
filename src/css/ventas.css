@@ -3,10 +3,10 @@
    ═══════════════════════════════════════════════════════════════════════════════ */
 
 .ana-wrapper {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
     min-height: 0;
-    height: 100%;
-    max-height: 100%;
+    height: calc(100dvh - 144px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - 144px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     padding: 6px 8px;
     background: #f1f5f9;
     display: flex;
@@ -163,7 +163,7 @@
     justify-content: center;
     width: 100%;
     height: 100%;
-    min-height: 0;
+    min-height: 28px;
     padding: 1px 4px;
     border: none;
     background: transparent;
@@ -186,7 +186,7 @@
     justify-content: center;
     width: 100%;
     height: 100%;
-    min-height: 0;
+    min-height: 28px;
     padding: 1px 4px;
 }
 
@@ -208,6 +208,10 @@
 }
 
 .ana-empty-dash {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 28px;
     font-size: 12.5px;
     font-weight: 700;
     line-height: 1.08;
@@ -328,6 +332,47 @@
     font-variant-numeric: tabular-nums;
 }
 
+/* Cajas compactas coloreadas en Comisiones (sin % en cada mes) */
+.ana-comm-pill {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    width: 84px;
+    min-width: 84px;
+    max-width: 100%;
+    margin: 0 auto;
+    padding: 2.5px 4px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    color: #ffffff;
+    box-shadow: 0 2px 5px rgba(15, 23, 42, 0.08);
+}
+
+.ana-comm-pill.is-t2 { background: #e15b5b; border-color: #d14848; }
+.ana-comm-pill.is-t3 { background: #e39434; border-color: #d18223; }
+.ana-comm-pill.is-t4 { background: #3391e6; border-color: #217fd4; }
+.ana-comm-pill.is-t5 { background: #2cae6b; border-color: #20995a; }
+
+.ana-comm-val {
+    font-size: 11.5px;
+    font-weight: 800;
+    line-height: 1.05;
+    color: #ffffff;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.ana-comm-base {
+    font-size: 7.5px;
+    font-weight: 700;
+    line-height: 1.05;
+    color: rgba(255, 255, 255, 0.92);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
 /* Fila fija TOTAL abajo */
 .ana-total-row td {
     position: sticky;
@@ -343,7 +388,7 @@
 
 @media (max-width: 600px), (max-height: 820px) {
     .ana-table thead th {
-        padding: 5px 4px;
+        padding: 4px 4px;
     }
 
     .ana-row {
@@ -351,7 +396,7 @@
     }
 
     .ana-row td {
-        padding: 1px 3px;
+        padding: 0 3px;
     }
 
     .ana-cell-btn,
@@ -361,19 +406,19 @@
     }
 
     .ana-val-main {
-        font-size: 0.75rem;
-        line-height: 1.05;
+        font-size: 11.5px;
+        line-height: 1.02;
     }
 
     .ana-delta-chip {
-        font-size: 0.54rem;
-        line-height: 1.02;
+        font-size: 8.5px;
+        line-height: 1;
         padding: 0.5px 4px;
-        margin-top: 1px;
+        margin-top: 0.5px;
     }
 
     .ana-tier-box {
-        padding: 1.5px 5px;
+        padding: 1px 4px;
         gap: 1px;
     }
 
@@ -383,11 +428,11 @@
     }
 
     .ana-total-row td {
-        padding: 4px 4px;
+        padding: 3px 4px;
     }
 
     .ana-total-num {
-        font-size: 0.85rem;
+        font-size: 12.5px;
     }
 }
 
@@ -436,10 +481,10 @@
     box-shadow: 0 3px 10px rgba(15, 23, 42, 0.12);
 }
 
-.ana-total-tier-pill.is-t2 { background: #dc2626; }
-.ana-total-tier-pill.is-t3 { background: #d97706; }
-.ana-total-tier-pill.is-t4 { background: #007BFF; }
-.ana-total-tier-pill.is-t5 { background: #16a34a; }
+.ana-total-tier-pill.is-t2 { background: #e15b5b; }
+.ana-total-tier-pill.is-t3 { background: #e39434; }
+.ana-total-tier-pill.is-t4 { background: #3391e6; }
+.ana-total-tier-pill.is-t5 { background: #2cae6b; }
 
 .ana-total-tier-val {
     font-size: 13px;
@@ -496,10 +541,14 @@
     flex-shrink: 0;
 }
 
-.ana-legend-dot.is-t2 { background: #dc2626; }
-.ana-legend-dot.is-t3 { background: #eab308; }
-.ana-legend-dot.is-t4 { background: #007BFF; }
-.ana-legend-dot.is-t5 { background: #16a34a; }
+.ana-footer.is-comm-footer {
+    padding: 5px 10px;
+}
+
+.ana-legend-dot.is-t2 { background: #e15b5b; }
+.ana-legend-dot.is-t3 { background: #e39434; }
+.ana-legend-dot.is-t4 { background: #3391e6; }
+.ana-legend-dot.is-t5 { background: #2cae6b; }
 .ana-legend-dot.is-up { background: #16a34a; }
 .ana-legend-dot.is-down { background: #dc2626; }
 
