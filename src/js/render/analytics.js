@@ -143,9 +143,13 @@ async function renderTotales(isBack = false) {
         const shopName = (o.shop || o["Cliente"] || '').trim().toUpperCase();
         if (!isNew || !shopName) return;
         const c = dataManager.resolveClientForOrder(o, lookup);
-        const dedupeKey = PLACEHOLDER_NAMES.includes(shopName)
+        const isPlaceholder = PLACEHOLDER_NAMES.includes(shopName);
+        const dedupeKey = isPlaceholder
             ? `__placeholder__${o.id}`
             : (c ? `code_${c.code}` : normalizeTextKey(shopName));
+        const purchaseKey = isPlaceholder
+            ? null
+            : (c ? `code_${c.code}` : `shop_${normalizeTextKey(shopName)}`);
         const amt = parseFloat(o.amount !== undefined ? o.amount : o["Importe"]) || 0;
         const rawDate = o.dateISO || o.date || '';
         const dObj = _parseAnalyticsLocalDate(rawDate);
@@ -160,6 +164,7 @@ async function renderTotales(isBack = false) {
                 province: c ? (c.province || '') : '',
                 firstDateISO: rawDate,
                 firstTime: dTime,
+                purchaseKey,
                 amount: amt,
                 orders: amt > 0 ? 1 : 0
             });
@@ -173,6 +178,15 @@ async function renderTotales(isBack = false) {
                     existing.firstDateISO = rawDate;
                 }
             }
+        }
+    });
+    // Usar el total real de pedidos e importe del año para cada cliente nuevo
+    // (solo el primer pedido lleva la marca "Nuevo Cliente", las repeticiones no).
+    newClientsMap.forEach(item => {
+        if (item.purchaseKey && clientsWithPurchaseMap.has(item.purchaseKey)) {
+            const realTotals = clientsWithPurchaseMap.get(item.purchaseKey);
+            item.amount = realTotals.amount;
+            item.orders = realTotals.orders;
         }
     });
     const newClientsList = Array.from(newClientsMap.values()).sort((a, b) =>
@@ -255,21 +269,33 @@ async function renderTotales(isBack = false) {
         </div>
     `;
 
-    // Grid Provincias (Grid 2x2) - Tarjetas interactivas
-    contentHtml += '<div class="grid grid-cols-2 gap-2 totales-grid-gap">';
+    // Grid Provincias (Grid 2x2) - Tarjetas interactivas proporcionales con % y barra
+    const provTotalSum = PROVINCES.reduce((s, p) => s + (statsProv[p].amount || 0), 0);
+    contentHtml += '<div class="grid grid-cols-2 gap-2 totales-provinces-grid">';
     PROVINCES.forEach(p => {
         let colorClass = '';
-        if (p === 'ASTURIAS') colorClass = 'val-blue';
-        if (p === 'CANTABRIA') colorClass = 'val-red';
-        if (p === 'LEÓN') colorClass = 'val-purple';
-        if (p === 'GALICIA') colorClass = 'val-cyan';
+        let toneClass = 'is-blue';
+        if (p === 'ASTURIAS') { colorClass = 'val-blue'; toneClass = 'is-blue'; }
+        if (p === 'CANTABRIA') { colorClass = 'val-red'; toneClass = 'is-red'; }
+        if (p === 'LEÓN') { colorClass = 'val-purple'; toneClass = 'is-purple'; }
+        if (p === 'GALICIA') { colorClass = 'val-cyan'; toneClass = 'is-cyan'; }
+
+        const amt = statsProv[p].amount || 0;
+        const pctRaw = provTotalSum > 0 ? (amt / provTotalSum) * 100 : 0;
+        const pctLabel = pctRaw.toFixed(1).replace('.', ',');
+        const barWidth = Math.max(pctRaw > 0 ? 4 : 0, Math.min(100, pctRaw)).toFixed(1);
 
         contentHtml += `
-            <button type="button" class="card glass shadow-sm border border-slate-100 province-card is-clickable" data-province="${_escapeAnalyticsHtml(p)}" onclick="openTotalesProvinceOrders(this.dataset.province)" title="Ver pedidos de ${_escapeAnalyticsHtml(p)}">
-                <span class="material-icons-round totales-card-chev" aria-hidden="true">chevron_right</span>
-                <p class="province-name">${p}</p>
-                <h3 class="province-amount ${colorClass}">${formatCurrency(Math.round(statsProv[p].amount))}</h3>
-                <p class="province-orders">${statsProv[p].orders} pedidos</p>
+            <button type="button" class="province-card is-clickable ${toneClass}" data-province="${_escapeAnalyticsHtml(p)}" onclick="openTotalesProvinceOrders(this.dataset.province)" title="Ver pedidos de ${_escapeAnalyticsHtml(p)}">
+                <div class="province-card-head">
+                    <span class="province-name">${p}</span>
+                    <span class="material-icons-round totales-card-chev" aria-hidden="true">chevron_right</span>
+                </div>
+                <div class="province-amount ${colorClass}">${formatCurrency(Math.round(amt))}</div>
+                <div class="province-orders">${statsProv[p].orders} pedidos · ${pctLabel}%</div>
+                <div class="province-bar-track">
+                    <div class="province-bar-fill ${toneClass}" style="width: ${barWidth}%;"></div>
+                </div>
             </button>
         `;
     });
@@ -278,23 +304,31 @@ async function renderTotales(isBack = false) {
     // Sección Estadísticas Generales
     contentHtml += '<h2 class="section-title">Estadísticas Generales</h2>';
     contentHtml += `
-        <div class="grid grid-cols-2 gap-2 totales-grid-gap">
+        <div class="grid grid-cols-2 gap-2 totales-metrics-grid">
             <button type="button" class="metric-card is-clickable" onclick="openTotalesNewClients()" title="Ver clientes nuevos de ${currentYear}">
-                <span class="material-icons-round totales-card-chev" aria-hidden="true">chevron_right</span>
-                <p class="metric-label">CLIENTES NUEVOS</p>
+                <div class="metric-card-head">
+                    <span class="metric-label">CLIENTES NUEVOS</span>
+                    <span class="material-icons-round totales-card-chev" aria-hidden="true">chevron_right</span>
+                </div>
                 <p class="metric-value-line text-green-value">${newClientsCount} <span class="unit">clientes</span></p>
             </button>
             <button type="button" class="metric-card is-clickable" onclick="openTotalesActiveClients()" title="Ver clientes con compra en ${currentYear}">
-                <span class="material-icons-round totales-card-chev" aria-hidden="true">chevron_right</span>
-                <p class="metric-label">CLIENTES CON COMPRA</p>
+                <div class="metric-card-head">
+                    <span class="metric-label">CLIENTES CON COMPRA</span>
+                    <span class="material-icons-round totales-card-chev" aria-hidden="true">chevron_right</span>
+                </div>
                 <p class="metric-value-line text-orange-value">${clientsWithPurchaseCount} <span class="unit">clientes</span></p>
             </button>
             <div class="metric-card">
-                <p class="metric-label">TOTAL PEDIDOS (${currentYear})</p>
+                <div class="metric-card-head">
+                    <span class="metric-label">TOTAL PEDIDOS (${currentYear})</span>
+                </div>
                 <p class="metric-value-line text-blue-value">${totalPedidosCount} <span class="unit">pedidos</span></p>
             </div>
             <div class="metric-card">
-                <p class="metric-label">IMPORTE MEDIO / PEDIDO</p>
+                <div class="metric-card-head">
+                    <span class="metric-label">IMPORTE MEDIO / PEDIDO</span>
+                </div>
                 <p class="metric-value-line text-purple-value">${formatCurrency(Math.round(averageOrderAmount))}</p>
             </div>
         </div>
