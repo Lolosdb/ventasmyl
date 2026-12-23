@@ -4,8 +4,8 @@
  * y teselas del mapa visitadas para funcionar al 100% sin cobertura móvil.
  */
 
-const CACHE_NAME = 'app-ventas-shell-v10.13';
-const RUNTIME_CACHE = 'app-ventas-runtime-v10.13';
+const CACHE_NAME = 'app-ventas-shell-v10.14';
+const RUNTIME_CACHE = 'app-ventas-runtime-v10.14';
 const MAX_RUNTIME_ENTRIES = 180;
 
 const CORE_ASSETS = [
@@ -25,6 +25,7 @@ const CORE_ASSETS = [
     './src/css/pedidos.css',
     './src/css/totales.css',
     './src/css/clientes.css',
+    './src/css/prospects.css',
     './src/css/alertas.css',
     './src/css/objetivos.css',
     './src/css/mapa.css',
@@ -39,6 +40,7 @@ const CORE_ASSETS = [
     './src/js/render/dashboard.js',
     './src/js/render/pedidos.js',
     './src/js/render/clientes.js',
+    './src/js/render/prospects.js',
     './src/js/render/mapa.js',
     './src/js/render/analytics.js',
     './src/js/render/analytics-ideas.js',

@@ -82,11 +82,15 @@ async function renderMapa(isBack = false) {
                 </button>
                 <button type="button" class="map-filter-chip is-overdue ${activeFilter === 'overdue' ? 'is-active' : ''}" data-map-filter="overdue" onclick="setMapStatusFilter('overdue')">
                     <span class="map-chip-count" id="mapCountOverdue">-</span>
-                    <span class="map-chip-label"><span class="legend-dot dot-inactive"></span>+45 días</span>
+                    <span class="map-chip-label"><span class="legend-dot dot-inactive"></span>+45d</span>
                 </button>
                 <button type="button" class="map-filter-chip is-none ${activeFilter === 'none' ? 'is-active' : ''}" data-map-filter="none" onclick="setMapStatusFilter('none')">
                     <span class="map-chip-count" id="mapCountNone">-</span>
                     <span class="map-chip-label"><span class="legend-dot dot-no-orders"></span>Sin ped.</span>
+                </button>
+                <button type="button" class="map-filter-chip is-prospect ${activeFilter === 'prospect' ? 'is-active' : ''}" data-map-filter="prospect" onclick="setMapStatusFilter('prospect')">
+                    <span class="map-chip-count" id="mapCountProspect">-</span>
+                    <span class="map-chip-label"><span class="legend-dot dot-prospect"></span>Posibles</span>
                 </button>
             </div>
         </div>
@@ -172,6 +176,9 @@ async function initLeafletMap() {
         
         const clients = await dataManager.getClients();
         const orders = await dataManager.getOrders();
+        const prospects = (typeof dataManager.getProspects === 'function')
+            ? await dataManager.getProspects()
+            : [];
         const now = new Date();
         const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
         const year = todayLocal.getFullYear();
@@ -196,6 +203,7 @@ async function initLeafletMap() {
         let countActive = 0;
         let countOverdue = 0;
         let countNone = 0;
+        let countProspect = 0;
 
         clients.forEach(c => {
             if (!c.lat || !c.lng) return;
@@ -335,12 +343,121 @@ async function initLeafletMap() {
             });
         });
 
+        // --- POSIBLES CLIENTES (marcadores ámbar/oro) ---
+        const prospectStatusLabels = {
+            nuevo: 'Nuevo',
+            visitado: 'Visitado',
+            interesado: 'Interesado',
+            descartado: 'Descartado'
+        };
+        const currentZoomForProspects = map.getZoom();
+        const initialProspectRadius = currentZoomForProspects <= 9 ? 7.2 : (currentZoomForProspects <= 11 ? 8.2 : 9.8);
+
+        (Array.isArray(prospects) ? prospects : []).forEach(p => {
+            if (!p || p.status === 'descartado') return;
+            if (!p.lat || !p.lng) return;
+            let lat = parseFloat(String(p.lat).replace(',', '.'));
+            let lng = parseFloat(String(p.lng).replace(',', '.'));
+            if (isNaN(lat) || isNaN(lng)) return;
+
+            const coordKey = `${lat.toFixed(6)},${lng.toFixed(6)}`;
+            if (seenCoords.has(coordKey)) {
+                const count = seenCoords.get(coordKey);
+                seenCoords.set(coordKey, count + 1);
+                lat += (Math.random() - 0.5) * 0.00016;
+                lng += (Math.random() - 0.5) * 0.00016;
+            } else {
+                seenCoords.set(coordKey, 1);
+            }
+
+            countProspect++;
+            const pidStr = String(p.id || '');
+            const pidJs = JSON.stringify(pidStr);
+            const pStatus = String(p.status || 'nuevo').toLowerCase();
+            const pStatusLabel = prospectStatusLabels[pStatus] || 'Nuevo';
+
+            const marker = L.circleMarker([lat, lng], {
+                radius: initialProspectRadius,
+                fillColor: '#f59e0b',
+                color: '#ffffff',
+                weight: 2.5,
+                fillOpacity: 1
+            });
+
+            marker._mapClientMeta = {
+                code: '',
+                isProspect: true,
+                prospectId: pidStr,
+                name: p.name || 'Posible cliente',
+                location: p.location || '',
+                status: 'prospect',
+                prospectStatus: pStatus,
+                prospectStatusLabel: pStatusLabel,
+                daysAgo: null,
+                statusShort: 'POSIBLE',
+                lat,
+                lng
+            };
+
+            const nextVisitObj = _parseMapLocalDate(p.nextVisitDate);
+            const nextVisitTag = nextVisitObj
+                ? `<span class="popup-prospect-visit-pill"><span class="material-icons-round">event</span>${nextVisitObj.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' })}</span>`
+                : '';
+            const hasNote = (p.notes && String(p.notes).trim()) || (Array.isArray(p.notesHistory) && p.notesHistory.length > 0);
+            const pinTag = hasNote
+                ? '<span class="popup-pin-pill" title="Tiene notas"><span class="material-icons-round">push_pin</span>Nota</span>'
+                : '';
+
+            marker.bindPopup(`
+                <div class="popup-card-wrap">
+                    <h3 class="popup-title">${_escapeMapHtml(p.name || 'Posible cliente')}</h3>
+                    <p class="popup-subtitle">${_escapeMapHtml(p.location || p.province || '')}</p>
+                    <div class="popup-badges-row">
+                        <span class="popup-status-pill is-prospect">POSIBLE</span>
+                        <span class="popup-prospect-state-pill">${_escapeMapHtml(pStatusLabel)}</span>
+                        ${nextVisitTag}
+                        ${pinTag}
+                    </div>
+                    <div class="popup-corp-grid app-corp-row" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
+                        ${window.renderCorpActionBtn({
+                            type: 'maps',
+                            onclick: `window.open('https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}', '_blank')`,
+                            label: 'Cómo llegar',
+                            compact: true,
+                            stopPropagation: true
+                        })}
+                        ${window.renderCorpActionBtn({
+                            type: 'detail',
+                            onclick: `if(typeof window.openProspectDetailModal==='function') window.openProspectDetailModal(${pidJs})`,
+                            label: 'Ficha',
+                            compact: true,
+                            stopPropagation: true
+                        })}
+                    </div>
+                </div>
+            `, { closeButton: false, minWidth: 218 });
+
+            window._mapMarkerItems.push({
+                marker,
+                code: '',
+                isProspect: true,
+                prospectId: pidStr,
+                status: 'prospect',
+                name: p.name || '',
+                location: p.location || '',
+                province: p.province || p.region || '',
+                lat,
+                lng
+            });
+        });
+
         const totalMarkers = window._mapMarkerItems.length;
         const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = String(val); };
         setTxt('mapCountAll', totalMarkers);
         setTxt('mapCountActive', countActive);
         setTxt('mapCountOverdue', countOverdue);
         setTxt('mapCountNone', countNone);
+        setTxt('mapCountProspect', countProspect);
 
         map.addLayer(markers);
         applyMapStatusFilter();
@@ -396,10 +513,10 @@ function openMapClusterSheet(clusterLayer) {
         .map((m, idx) => ({ marker: m, meta: m._mapClientMeta, idx }))
         .filter(x => Boolean(x.meta));
 
-    const rank = { overdue: 0, active: 1, none: 2 };
+    const rank = { overdue: 0, active: 1, none: 2, prospect: 3 };
     items.sort((a, b) => {
-        const ra = rank[a.meta.status] ?? 3;
-        const rb = rank[b.meta.status] ?? 3;
+        const ra = rank[a.meta.status] ?? 4;
+        const rb = rank[b.meta.status] ?? 4;
         if (ra !== rb) return ra - rb;
         if (a.meta.status === 'overdue' && b.meta.status === 'overdue') {
             return (b.meta.daysAgo || 0) - (a.meta.daysAgo || 0);
@@ -413,7 +530,7 @@ function openMapClusterSheet(clusterLayer) {
         <div class="map-cluster-sheet-head">
             <div class="map-cluster-sheet-title-wrap">
                 <span class="map-cluster-sheet-count">${items.length}</span>
-                <span class="map-cluster-sheet-title">tiendas en esta zona</span>
+                <span class="map-cluster-sheet-title">puntos en esta zona</span>
             </div>
             <div class="map-cluster-sheet-actions">
                 <button type="button" class="map-cluster-zoom-btn" onclick="window.focusMapClusterBounds()">
@@ -428,7 +545,22 @@ function openMapClusterSheet(clusterLayer) {
         <div class="map-cluster-sheet-list">
             ${items.map((item, i) => {
                 const m = item.meta;
-                const dotClass = m.status === 'overdue' ? 'is-overdue' : (m.status === 'active' ? 'is-active' : 'is-none');
+                const dotClass = m.status === 'prospect'
+                    ? 'is-prospect'
+                    : (m.status === 'overdue' ? 'is-overdue' : (m.status === 'active' ? 'is-active' : 'is-none'));
+                const fichaBtn = m.isProspect
+                    ? `<button type="button" class="map-cluster-ficha-btn is-prospect"
+                               data-prospect-id="${_escapeMapHtml(m.prospectId)}"
+                               onclick="event.stopPropagation(); window.closeMapClusterSheet(); if(typeof window.openProspectDetailModal==='function') window.openProspectDetailModal(this.dataset.prospectId)"
+                               title="Abrir ficha">
+                           Ficha
+                       </button>`
+                    : `<button type="button" class="map-cluster-ficha-btn"
+                               data-client-code="${_escapeMapHtml(m.code)}"
+                               onclick="event.stopPropagation(); window.closeMapClusterSheet(); window.openClientDetailModal(this.dataset.clientCode)"
+                               title="Abrir ficha">
+                           Ficha
+                       </button>`;
                 return `
                     <div class="map-cluster-item" onclick="window.selectMapClusterClient(${i})">
                         <span class="map-cluster-dot ${dotClass}"></span>
@@ -437,12 +569,7 @@ function openMapClusterSheet(clusterLayer) {
                             ${m.location ? `<div class="map-cluster-item-loc">${_escapeMapHtml(m.location)}</div>` : ''}
                         </div>
                         <span class="map-cluster-item-badge ${dotClass}">${_escapeMapHtml(m.statusShort)}</span>
-                        <button type="button" class="map-cluster-ficha-btn"
-                                data-client-code="${_escapeMapHtml(m.code)}"
-                                onclick="event.stopPropagation(); window.closeMapClusterSheet(); window.openClientDetailModal(this.dataset.clientCode)"
-                                title="Abrir ficha">
-                            Ficha
-                        </button>
+                        ${fichaBtn}
                     </div>
                 `;
             }).join('')}
@@ -573,7 +700,7 @@ async function searchLocation() {
                 animate: true,
                 duration: 0.7
             });
-            showToast(`📍 Mostrando ${localMatches.length} clientes en "${query.toUpperCase()}"`);
+            showToast(`📍 Mostrando ${localMatches.length} resultados en "${query.toUpperCase()}"`);
             return;
         }
     }

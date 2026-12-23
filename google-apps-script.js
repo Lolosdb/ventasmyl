@@ -6,6 +6,34 @@
 
 const FOLDER_NAME = 'Copias seguridad App Gestión';
 const CLIENTS_FILENAME = 'Clientes_CON_COORDENADAS.xlsx';
+const PROSPECTS_FILENAME = 'Posibles_Clientes.json';
+// Opcional: si defines una clave aquí, las peticiones deberán enviarla como ?token=... (o en body JSON)
+const API_SECRET = '';
+
+/**
+ * Valida el token opcional API_SECRET si está configurado.
+ */
+function isAuthorized(params, parsedBody) {
+  if (!API_SECRET) return true;
+  const paramToken = (params && params.token !== undefined) ? String(params.token).trim() : '';
+  const bodyToken = (parsedBody && parsedBody.token !== undefined) ? String(parsedBody.token).trim() : '';
+  return paramToken === API_SECRET || bodyToken === API_SECRET;
+}
+
+/**
+ * Comprueba que un archivo pertenece a la carpeta objetivo.
+ */
+function isFileInTargetFolder(file, folder) {
+  if (!file || !folder) return false;
+  const targetId = folder.getId();
+  const parents = file.getParents();
+  while (parents.hasNext()) {
+    if (parents.next().getId() === targetId) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Obtiene la carpeta "Copias seguridad App Gestión" (o la crea si no existe).
@@ -85,6 +113,14 @@ function fileToBase64(file) {
 function doGet(e) {
   try {
     const params = (e && e.parameter) ? e.parameter : {};
+    if (!isAuthorized(params, null)) {
+      return jsonResponse({
+        status: 'error',
+        success: false,
+        message: 'Acceso denegado: token inválido.'
+      });
+    }
+
     const action = params.action || 'ping';
     const folder = getTargetFolder();
 
@@ -107,9 +143,10 @@ function doGet(e) {
         const f = filesIterator.next();
         if (f.isTrashed()) continue;
         const name = f.getName();
-        // Excluir el Excel maestro de clientes de la lista de copias restaurables
+        // Excluir el Excel maestro de clientes y el JSON de posibles clientes de la lista de copias restaurables
         if (name.toLowerCase() === CLIENTS_FILENAME.toLowerCase() ||
-            name.toLowerCase() === CLIENTS_FILENAME.replace(/\.xlsx$/i, '').toLowerCase()) {
+            name.toLowerCase() === CLIENTS_FILENAME.replace(/\.xlsx$/i, '').toLowerCase() ||
+            name.toLowerCase() === PROSPECTS_FILENAME.toLowerCase()) {
           continue;
         }
         fileList.push({
@@ -137,6 +174,13 @@ function doGet(e) {
       let file = null;
       if (params.id) {
         file = DriveApp.getFileById(params.id);
+        if (!isFileInTargetFolder(file, folder)) {
+          return jsonResponse({
+            status: 'error',
+            success: false,
+            message: 'Acceso denegado: el archivo solicitado no pertenece a la carpeta "' + FOLDER_NAME + '".'
+          });
+        }
       } else if (params.filename) {
         file = findFileInTargetFolder(folder, params.filename);
       }
@@ -161,6 +205,13 @@ function doGet(e) {
     // 4. ELIMINAR COPIA DE SEGURIDAD
     if (action === 'delete' && params.id) {
       const file = DriveApp.getFileById(params.id);
+      if (!isFileInTargetFolder(file, folder)) {
+        return jsonResponse({
+          status: 'error',
+          success: false,
+          message: 'Acceso denegado: no se puede eliminar un archivo fuera de la carpeta "' + FOLDER_NAME + '".'
+        });
+      }
       file.setTrashed(true);
       return jsonResponse({
         status: 'success',
@@ -198,6 +249,14 @@ function doPost(e) {
 
     // CASO A: Guardar o sobrescribir un archivo binario (Excel de clientes, Excel de Backup, Resumen anual)
     if (action === 'save' && params.filename) {
+      if (!isAuthorized(params, null)) {
+        return jsonResponse({
+          status: 'error',
+          success: false,
+          message: 'Acceso denegado: token inválido.'
+        });
+      }
+
       const filename = params.filename;
       const bytes = Utilities.base64Decode(rawBody);
       const mimeType = filename.toLowerCase().endsWith('.xlsx')
@@ -205,20 +264,18 @@ function doPost(e) {
         : MimeType.PLAIN_TEXT;
       const blob = Utilities.newBlob(bytes, mimeType, filename);
 
-      // Si ya existe el archivo en la carpeta "Copias seguridad App Gestión", lo actualizamos o reemplazamos sin duplicar
-      let existingFile = findFileInTargetFolder(folder, filename);
-      if (existingFile) {
-        // Si existía como Google Sheet convertido, mover a papelera para dejar versión limpia o actualizar
-        if (existingFile.getMimeType() === MimeType.GOOGLE_SHEETS) {
+      // Buscar existente antes de crear y crear primero el nuevo archivo para evitar pérdida si falla createFile
+      const existingFile = findFileInTargetFolder(folder, filename);
+      const newFile = folder.createFile(blob);
+
+      if (existingFile && existingFile.getId() !== newFile.getId()) {
+        try {
           existingFile.setTrashed(true);
-          const created = folder.createFile(blob);
-          return jsonResponse({ status: 'success', success: true, id: created.getId(), filename: filename });
+        } catch (trashErr) {
+          // El archivo nuevo ya fue creado con éxito
         }
-        // Reemplazar contenido manteniendo o recreando en la misma carpeta
-        existingFile.setTrashed(true);
       }
 
-      const newFile = folder.createFile(blob);
       return jsonResponse({
         status: 'success',
         success: true,
@@ -230,6 +287,13 @@ function doPost(e) {
     // CASO B: Copia de seguridad completa en JSON (action: 'fullBackup')
     if (rawBody) {
       const parsed = JSON.parse(rawBody);
+      if (!isAuthorized(params, parsed)) {
+        return jsonResponse({
+          status: 'error',
+          success: false,
+          message: 'Acceso denegado: token inválido.'
+        });
+      }
       if (parsed.action === 'fullBackup' || parsed.data) {
         const now = new Date();
         const pad = function(n) { return n < 10 ? '0' + n : n; };

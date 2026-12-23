@@ -206,6 +206,12 @@ function closeNavMenu(instant = false) {
 function renderNavMenuHTML() {
     const sections = [
         {
+            title: 'Cartera',
+            items: [
+                { icon: 'person_search', label: 'Posibles Clientes', action: 'renderPosibles()', tone: 'amber' }
+            ]
+        },
+        {
             title: 'Análisis',
             items: [
                 { icon: 'trending_up', label: 'Ventas Mensuales', action: 'renderVentas()', tone: 'blue' },
@@ -835,6 +841,17 @@ function _calcRadarDistanceKm(lat1, lng1, lat2, lng2) {
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+window._radarFilterMode = window._radarFilterMode || 'all'; // 'all' | 'clients' | 'prospects'
+window._radarLastRenderer = null;
+
+window.setNearbyRadarFilter = function(mode) {
+    if (!['all', 'clients', 'prospects'].includes(mode)) mode = 'all';
+    window._radarFilterMode = mode;
+    if (typeof window._radarLastRenderer === 'function' && window.lastUserCoords && window.lastUserCoords.lat && window.lastUserCoords.lng) {
+        window._radarLastRenderer(window.lastUserCoords.lat, window.lastUserCoords.lng, false);
+    }
+};
+
 window.openNearbyRadarModal = async function() {
     let modal = document.getElementById('nearbyRadarModal');
     if (!modal) {
@@ -845,45 +862,85 @@ window.openNearbyRadarModal = async function() {
     }
     modal.style.zIndex = '2600';
 
+    const isDark = document.body.classList.contains('dark-mode');
+    const shellBg = isDark ? '#0f172a' : '#f8fafc';
+    const cardBg = isDark ? '#1e293b' : '#ffffff';
+    const borderCol = isDark ? '#334155' : '#e2e8f0';
+    const titleCol = isDark ? '#f8fafc' : '#0f172a';
+    const mutedCol = isDark ? '#94a3b8' : '#64748b';
+    const barBg = isDark ? '#1e293b' : '#ffffff';
+    const locCol = isDark ? '#38bdf8' : '#0369a1';
+    const distBg = isDark ? 'rgba(14, 165, 233, 0.16)' : '#f0f9ff';
+    const distBorder = isDark ? 'rgba(56, 189, 248, 0.35)' : '#bae6fd';
+    const distCol = isDark ? '#7dd3fc' : '#0284c7';
+    const sepCol = isDark ? '#334155' : '#f1f5f9';
+
     modal.innerHTML = `
-        <div class="modal-content" style="max-width: 520px; width: 96%; max-height: 90vh; border-radius: 24px; overflow: hidden; padding: 0; background: #f8fafc; margin: auto;">
-            <div style="background: linear-gradient(135deg, #009ee3 0%, #0284c7 100%); padding: 1.15rem 1.35rem; display: flex; justify-content: space-between; align-items: center; color: white;">
-                <div style="display: flex; align-items: center; gap: 10px;">
-                    <div style="width: 36px; height: 36px; border-radius: 10px; background: rgba(255, 255, 255, 0.2); display: flex; align-items: center; justify-content: center; color: #ffffff;">
+        <div class="modal-content" style="max-width: 520px; width: 96%; max-height: 90vh; border-radius: 24px; overflow: hidden; padding: 0; background: ${shellBg}; margin: auto;">
+            <div style="background: linear-gradient(135deg, #009ee3 0%, #0284c7 100%); padding: 1.05rem 1.25rem; display: flex; justify-content: space-between; align-items: center; color: white;">
+                <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                    <div style="width: 36px; height: 36px; border-radius: 10px; background: rgba(255, 255, 255, 0.2); display: flex; align-items: center; justify-content: center; color: #ffffff; flex-shrink: 0;">
                         <span class="material-icons-round" style="font-size: 21px;">my_location</span>
                     </div>
-                    <div>
-                        <h2 style="font-size: 1rem; font-weight: 800; margin: 0; letter-spacing: -0.2px; text-transform: uppercase;">Clientes Cerca de Mí</h2>
+                    <div style="min-width: 0;">
+                        <h2 style="font-size: 1rem; font-weight: 800; margin: 0; letter-spacing: -0.2px; text-transform: uppercase;">Cerca de Mí</h2>
                         <p id="radarSubtitleStatus" style="font-size: 11px; color: rgba(255,255,255,0.88); margin: 2px 0 0; font-weight: 600;">Obteniendo tu posición GPS...</p>
                     </div>
                 </div>
-                <button onclick="closeNearbyRadarModal()" style="background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.25); color: white; width: 34px; height: 34px; border-radius: 10px; display: flex; align-items: center; justify-content: center; cursor: pointer;">
-                    <span class="material-icons-round" style="font-size: 19px;">close</span>
+                <button type="button" onclick="closeNearbyRadarModal()" style="background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.25); color: white; width: 38px; height: 38px; border-radius: 10px; display: flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;" aria-label="Cerrar">
+                    <span class="material-icons-round" style="font-size: 20px;">close</span>
                 </button>
             </div>
-            <div id="nearbyRadarBody" style="padding: 1rem 1.15rem; overflow-y: auto; max-height: calc(90vh - 80px);">
-                <div style="text-align: center; padding: 3rem 1rem; color: #64748b;">
+            <div id="nearbyRadarFilterBar" style="display: flex; gap: 6px; padding: 10px 14px 8px; background: ${barBg}; border-bottom: 1px solid ${borderCol};"></div>
+            <div id="nearbyRadarBody" style="padding: 0.9rem 1rem 1.15rem; overflow-y: auto; max-height: calc(90vh - 134px);">
+                <div style="text-align: center; padding: 3rem 1rem; color: ${mutedCol};">
                     <span class="material-icons-round animate-spin" style="font-size: 36px; color: #0ea5e9; margin-bottom: 10px;">my_location</span>
                     <p style="font-weight: 800; font-size: 14px; margin: 0;">Localizando tu vehículo por GPS...</p>
-                    <p style="font-size: 12px; color: #94a3b8; margin-top: 4px;">Calculando distancia a los clientes más cercanos</p>
+                    <p style="font-size: 12px; color: ${mutedCol}; margin-top: 4px;">Calculando distancia a clientes y posibles más cercanos</p>
                 </div>
             </div>
         </div>
     `;
     modal.classList.add('open');
 
+    const renderFilterBar = (counts) => {
+        const bar = document.getElementById('nearbyRadarFilterBar');
+        if (!bar) return;
+        const mode = window._radarFilterMode || 'all';
+        const tabs = [
+            { id: 'all', label: `Todos (${counts.all})`, activeBg: '#0284c7', activeBorder: '#0284c7', activeColor: '#ffffff' },
+            { id: 'clients', label: `Clientes (${counts.clients})`, activeBg: '#0f172a', activeBorder: '#0f172a', activeColor: '#ffffff' },
+            { id: 'prospects', label: `Posibles (${counts.prospects})`, activeBg: '#f59e0b', activeBorder: '#d97706', activeColor: '#ffffff' }
+        ];
+        bar.innerHTML = tabs.map(t => {
+            const active = mode === t.id;
+            const bg = active ? t.activeBg : (isDark ? '#0f172a' : '#f1f5f9');
+            const bd = active ? t.activeBorder : borderCol;
+            const col = active ? t.activeColor : (isDark ? '#cbd5e1' : '#475569');
+            return `<button type="button" onclick="window.setNearbyRadarFilter('${t.id}')" style="flex: 1; min-height: 40px; border-radius: 12px; border: 1.5px solid ${bd}; background: ${bg}; color: ${col}; font-size: 12px; font-weight: 800; cursor: pointer; padding: 4px 6px; white-space: nowrap; transition: transform 0.12s ease;">${t.label}</button>`;
+        }).join('');
+    };
+
     const renderRadarResults = async (userLat, userLng, isCached = false) => {
         window.lastUserCoords = { lat: userLat, lng: userLng };
         const subtitle = document.getElementById('radarSubtitleStatus');
-        if (subtitle) {
-            subtitle.textContent = isCached
-                ? '10 clientes más próximos (afinando GPS...)'
-                : 'Los 10 clientes más cercanos a tu ubicación actual';
-        }
+        const mode = window._radarFilterMode || 'all';
 
         const clients = await dataManager.getClients();
         const orders = await dataManager.getOrders();
+        const rawProspects = (typeof dataManager.getProspects === 'function')
+            ? await dataManager.getProspects()
+            : [];
+        const prospects = Array.isArray(rawProspects)
+            ? rawProspects.filter(p => p && p.status !== 'descartado')
+            : [];
         const now = new Date();
+        const prospectStatusLabels = {
+            nuevo: 'Nuevo',
+            visitado: 'Visitado',
+            interesado: 'Interesado',
+            descartado: 'Descartado'
+        };
 
         const buildClientRadarItem = (c, lat, lng, distKm) => {
             const cOrders = orders
@@ -916,6 +973,7 @@ window.openNearbyRadarModal = async function() {
                 : String(c.location || '').trim().toLowerCase();
 
             return {
+                isProspect: false,
                 client: c,
                 lat,
                 lng,
@@ -928,7 +986,21 @@ window.openNearbyRadarModal = async function() {
             };
         };
 
-        const withDist = [];
+        const buildProspectRadarItem = (p, lat, lng, distKm) => {
+            const locNorm = (typeof normalizeTextKey === 'function')
+                ? normalizeTextKey(p.location || '')
+                : String(p.location || '').trim().toLowerCase();
+            return {
+                isProspect: true,
+                prospect: p,
+                lat,
+                lng,
+                distKm,
+                locNorm
+            };
+        };
+
+        const clientsWithDist = [];
         clients.forEach(c => {
             if (!c || !c.lat || !c.lng) return;
             const lat = parseFloat(String(c.lat).replace(',', '.'));
@@ -936,20 +1008,29 @@ window.openNearbyRadarModal = async function() {
             if (isNaN(lat) || isNaN(lng)) return;
 
             const distKm = _calcRadarDistanceKm(userLat, userLng, lat, lng);
-            withDist.push(buildClientRadarItem(c, lat, lng, distKm));
+            clientsWithDist.push(buildClientRadarItem(c, lat, lng, distKm));
         });
+        clientsWithDist.sort((a, b) => a.distKm - b.distKm);
 
-        withDist.sort((a, b) => a.distKm - b.distKm);
+        const prospectsWithDist = [];
+        prospects.forEach(p => {
+            if (!p || !p.lat || !p.lng) return;
+            const lat = parseFloat(String(p.lat).replace(',', '.'));
+            const lng = parseFloat(String(p.lng).replace(',', '.'));
+            if (isNaN(lat) || isNaN(lng)) return;
 
-        // 1. Tomamos los 10 clientes más cercanos como semilla
-        const seedTop = withDist.slice(0, 10);
+            const distKm = _calcRadarDistanceKm(userLat, userLng, lat, lng);
+            prospectsWithDist.push(buildProspectRadarItem(p, lat, lng, distKm));
+        });
+        prospectsWithDist.sort((a, b) => a.distKm - b.distKm);
 
-        // 2. Identificamos todas las poblaciones presentes en esos clientes cercanos
-        const includedCodes = new Set(seedTop.map(item => String(item.client.code)));
+        // Construir grupo cercano de clientes (comportamiento histórico intacto)
+        const seedClients = clientsWithDist.slice(0, 10);
+        const includedCodes = new Set(seedClients.map(item => String(item.client.code)));
         const nearbyLocations = new Set();
         const locationMaxDist = new Map();
 
-        seedTop.forEach(item => {
+        seedClients.forEach(item => {
             if (item.locNorm) {
                 nearbyLocations.add(item.locNorm);
                 const prevMax = locationMaxDist.get(item.locNorm) || 0;
@@ -957,19 +1038,15 @@ window.openNearbyRadarModal = async function() {
             }
         });
 
-        // 3. Incluimos TODOS los clientes que pertenezcan a cualquiera de esas poblaciones cercanas
-        // (tanto si tienen GPS y estaban más allá del puesto 10, como si están en esa misma población)
-        const finalResults = [...seedTop];
-
-        withDist.forEach(item => {
+        const nearbyClients = [...seedClients];
+        clientsWithDist.forEach(item => {
             const codeStr = String(item.client.code);
             if (!includedCodes.has(codeStr) && item.locNorm && nearbyLocations.has(item.locNorm)) {
                 includedCodes.add(codeStr);
-                finalResults.push(item);
+                nearbyClients.push(item);
             }
         });
 
-        // También incluir clientes de esas mismas poblaciones aunque no tuvieran coordenadas GPS
         clients.forEach(c => {
             if (!c) return;
             const codeStr = String(c.code);
@@ -980,29 +1057,141 @@ window.openNearbyRadarModal = async function() {
             if (locNorm && nearbyLocations.has(locNorm)) {
                 includedCodes.add(codeStr);
                 const refDist = (locationMaxDist.get(locNorm) || 0) + 0.05;
-                finalResults.push(buildClientRadarItem(c, null, null, refDist));
+                nearbyClients.push(buildClientRadarItem(c, null, null, refDist));
             }
         });
 
-        // Ordenar por distancia para mantener el orden natural de cercanía
+        // Incluir posibles cercanos (los que caen en las mismas poblaciones o dentro del radio máximo seed)
+        const maxSeedClientDist = seedClients.length > 0 ? seedClients[seedClients.length - 1].distKm : Infinity;
+        const includedProspectIds = new Set();
+        const nearbyProspectsForAll = [];
+
+        prospectsWithDist.forEach(item => {
+            const pid = String(item.prospect.id || '');
+            if (item.distKm <= maxSeedClientDist || (item.locNorm && nearbyLocations.has(item.locNorm))) {
+                includedProspectIds.add(pid);
+                nearbyProspectsForAll.push(item);
+            }
+        });
+
+        // En pestaña "Posibles", mostrar siempre los 15 más próximos con GPS (+ mismas poblaciones)
+        const prospectSeed = prospectsWithDist.slice(0, 15);
+        const prospectTabItems = [...prospectSeed];
+        const prospectTabIds = new Set(prospectSeed.map(x => String(x.prospect.id || '')));
+        const prospectTowns = new Set(prospectSeed.map(x => x.locNorm).filter(Boolean));
+        prospectsWithDist.forEach(item => {
+            const pid = String(item.prospect.id || '');
+            if (!prospectTabIds.has(pid) && item.locNorm && prospectTowns.has(item.locNorm)) {
+                prospectTabIds.add(pid);
+                prospectTabItems.push(item);
+            }
+        });
+
+        let finalResults = [];
+        if (mode === 'clients') {
+            finalResults = [...nearbyClients];
+        } else if (mode === 'prospects') {
+            finalResults = [...prospectTabItems];
+        } else {
+            finalResults = [...nearbyClients, ...nearbyProspectsForAll];
+        }
         finalResults.sort((a, b) => a.distKm - b.distKm);
+
+        const countInfo = {
+            all: nearbyClients.length + nearbyProspectsForAll.length,
+            clients: nearbyClients.length,
+            prospects: prospectsWithDist.length
+        };
+        renderFilterBar(countInfo);
 
         if (subtitle) {
             const numTowns = nearbyLocations.size;
-            subtitle.textContent = isCached
-                ? `${finalResults.length} clientes cercanos (afinando GPS...)`
-                : `${finalResults.length} clientes en ${numTowns || 1} ${numTowns === 1 ? 'población cercana' : 'poblaciones cercanas'} (completas)`;
+            if (mode === 'prospects') {
+                subtitle.textContent = isCached
+                    ? `${finalResults.length} posibles cercanos (afinando GPS...)`
+                    : `${finalResults.length} ${finalResults.length === 1 ? 'posible cliente cercano' : 'posibles clientes cercanos'} con GPS`;
+            } else if (mode === 'clients') {
+                subtitle.textContent = isCached
+                    ? `${finalResults.length} clientes cercanos (afinando GPS...)`
+                    : `${finalResults.length} clientes en ${numTowns || 1} ${numTowns === 1 ? 'población cercana' : 'poblaciones cercanas'}`;
+            } else {
+                const pCount = nearbyProspectsForAll.length;
+                const pSuffix = pCount > 0 ? ` · ${pCount} ${pCount === 1 ? 'posible' : 'posibles'}` : '';
+                subtitle.textContent = isCached
+                    ? `${finalResults.length} resultados cercanos (afinando GPS...)`
+                    : `${nearbyClients.length} clientes${pSuffix} cerca de ti`;
+            }
         }
 
         const bodyEl = document.getElementById('nearbyRadarBody');
         if (!bodyEl) return;
 
         if (finalResults.length === 0) {
-            bodyEl.innerHTML = `<div style="text-align: center; padding: 3rem 1rem; color: #64748b; font-weight: 700;">No hay clientes con coordenadas GPS registradas.</div>`;
+            const emptyMsg = mode === 'prospects'
+                ? 'No hay posibles clientes con coordenadas GPS registradas.'
+                : 'No hay clientes con coordenadas GPS registradas.';
+            bodyEl.innerHTML = `<div style="text-align: center; padding: 3rem 1rem; color: ${mutedCol}; font-weight: 700;">${emptyMsg}</div>`;
             return;
         }
 
         bodyEl.innerHTML = `<div style="display: flex; flex-direction: column; gap: 10px;">` + finalResults.map((item, idx) => {
+            if (item.isProspect) {
+                const p = item.prospect;
+                const pidStr = String(p.id || '');
+                const safePidAttr = escapeHtml(pidStr);
+                const distFormatted = item.distKm < 1
+                    ? `${Math.round(item.distKm * 1000)} m`
+                    : `${item.distKm.toFixed(1).replace('.', ',')} km`;
+                const pStatus = String(p.status || 'nuevo').toLowerCase();
+                const pStatusLabel = prospectStatusLabels[pStatus] || 'Nuevo';
+                const mapsAction = `window.open('https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(item.lat)},${encodeURIComponent(item.lng)}', '_blank')`;
+                const rawPhone = String(p.phone || '').replace(/[^\d+]/g, '');
+                const cleanRadarPhone = rawPhone.startsWith('+')
+                    ? '+' + rawPhone.slice(1).replace(/\+/g, '')
+                    : rawPhone.replace(/\+/g, '');
+                const hasPhoneDigits = /\d/.test(cleanRadarPhone);
+
+                return `
+                    <div data-prospect-id="${safePidAttr}"
+                         onclick="closeNearbyRadarModal(); if(typeof window.openProspectDetailModal==='function') window.openProspectDetailModal(this.dataset.prospectId)"
+                         style="background: ${cardBg}; border: 1.5px solid ${isDark ? 'rgba(245, 158, 11, 0.45)' : '#fcd34d'}; border-radius: 18px; padding: 12px 14px; box-shadow: 0 3px 10px rgba(245, 158, 11, 0.08); cursor: pointer;">
+                        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px;">
+                            <div style="min-width: 0; flex: 1;">
+                                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;">
+                                    <span style="background: #d97706; color: white; font-size: 10px; font-weight: 900; padding: 2px 6px; border-radius: 6px; flex-shrink: 0;">#${idx + 1}</span>
+                                    <span style="background: ${isDark ? 'rgba(245, 158, 11, 0.22)' : '#fef3c7'}; color: ${isDark ? '#fbbf24' : '#b45309'}; border: 1px solid ${isDark ? 'rgba(245, 158, 11, 0.45)' : '#fcd34d'}; font-size: 9.5px; font-weight: 900; padding: 2px 6px; border-radius: 999px; letter-spacing: 0.3px; flex-shrink: 0;">POSIBLE</span>
+                                    <span style="font-size: 14px; font-weight: 900; color: ${titleCol}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase;">${escapeHtml(p.name || 'Posible cliente')}</span>
+                                </div>
+                                <div style="font-size: 11px; font-weight: 700; color: ${locCol}; margin-top: 3px; display: flex; align-items: center; gap: 4px;">
+                                    <span class="material-icons-round" style="font-size: 13px;">place</span>
+                                    <span>${escapeHtml(p.location || 'Sin localidad')}${p.address ? ' · ' + escapeHtml(p.address) : ''}</span>
+                                </div>
+                            </div>
+                            <div style="background: ${isDark ? 'rgba(245, 158, 11, 0.16)' : '#fffbeb'}; color: ${isDark ? '#fbbf24' : '#b45309'}; border: 1px solid ${isDark ? 'rgba(245, 158, 11, 0.35)' : '#fde68a'}; padding: 4px 9px; border-radius: 10px; font-size: 12px; font-weight: 900; white-space: nowrap; flex-shrink: 0;">
+                                📍 ${distFormatted}
+                            </div>
+                        </div>
+
+                        <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;">
+                            <span style="background: ${isDark ? 'rgba(245, 158, 11, 0.16)' : '#fffbeb'}; color: ${isDark ? '#fcd34d' : '#92400e'}; border: 1px solid ${isDark ? 'rgba(245, 158, 11, 0.35)' : '#fde68a'}; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">Estado: ${escapeHtml(pStatusLabel)}</span>
+                            ${p.nextVisitDate ? `<span style="background: ${isDark ? 'rgba(14, 165, 233, 0.16)' : '#f0f9ff'}; color: ${isDark ? '#7dd3fc' : '#0369a1'}; border: 1px solid ${isDark ? 'rgba(56, 189, 248, 0.3)' : '#bae6fd'}; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">📅 Visita: ${escapeHtml(p.nextVisitDate)}</span>` : ''}
+                        </div>
+
+                        ${p.notes ? `
+                            <div style="background: ${isDark ? 'rgba(245, 158, 11, 0.12)' : '#fffbeb'}; border-left: 3px solid #f59e0b; padding: 5px 8px; border-radius: 6px; font-size: 11px; color: ${isDark ? '#fde68a' : '#92400e'}; font-weight: 600; margin-bottom: 8px;">
+                                📝 ${escapeHtml(p.notes)}
+                            </div>
+                        ` : ''}
+
+                        <div class="app-corp-row" style="margin-top: 8px; padding-top: 10px; border-top: 1px solid ${sepCol};">
+                            ${window.renderCorpActionBtn({ type: 'maps', onclick: mapsAction, label: 'Cómo llegar', compact: true, stopPropagation: true })}
+                            ${window.renderCorpActionBtn({ type: 'phone', onclick: hasPhoneDigits ? `window.location.href=${JSON.stringify('tel:' + cleanRadarPhone)}` : '', label: 'Llamar', disabled: !hasPhoneDigits, compact: true, stopPropagation: true })}
+                            ${window.renderCorpActionBtn({ type: 'detail', onclick: `closeNearbyRadarModal(); if(typeof window.openProspectDetailModal==='function') window.openProspectDetailModal(${JSON.stringify(pidStr)})`, label: 'Ficha', compact: true, stopPropagation: true })}
+                        </div>
+                    </div>
+                `;
+            }
+
             const c = item.client;
             const hasCoords = item.lat !== null && item.lng !== null;
             const distFormatted = !hasCoords
@@ -1011,16 +1200,16 @@ window.openNearbyRadarModal = async function() {
                     ? `${Math.round(item.distKm * 1000)} m`
                     : `${item.distKm.toFixed(1).replace('.', ',')} km`);
 
-            let statusBadge = `<span style="background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">🔵 Sin compras registradas</span>`;
+            let statusBadge = `<span style="background: ${isDark ? 'rgba(59,130,246,0.16)' : '#eff6ff'}; color: ${isDark ? '#93c5fd' : '#2563eb'}; border: 1px solid ${isDark ? 'rgba(59,130,246,0.35)' : '#bfdbfe'}; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">🔵 Sin compras registradas</span>`;
             if (item.lastOrderDays !== null) {
                 const isRecent = item.lastOrderDays <= 45;
                 statusBadge = isRecent
-                    ? `<span style="background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">🟢 Últ. pedido hace ${item.lastOrderDays}d (${item.lastOrderAmount} €)</span>`
-                    : `<span style="background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">🔴 Hace ${item.lastOrderDays} días (${item.lastOrderAmount} €)</span>`;
+                    ? `<span style="background: ${isDark ? 'rgba(22,163,74,0.18)' : '#f0fdf4'}; color: ${isDark ? '#86efac' : '#15803d'}; border: 1px solid ${isDark ? 'rgba(34,197,94,0.35)' : '#bbf7d0'}; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">🟢 Últ. pedido hace ${item.lastOrderDays}d (${item.lastOrderAmount} €)</span>`
+                    : `<span style="background: ${isDark ? 'rgba(239,68,68,0.18)' : '#fef2f2'}; color: ${isDark ? '#fca5a5' : '#dc2626'}; border: 1px solid ${isDark ? 'rgba(239,68,68,0.35)' : '#fecaca'}; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">🔴 Hace ${item.lastOrderDays} días (${item.lastOrderAmount} €)</span>`;
             }
 
             const visitBadge = c.lastVisitDate
-                ? `<span style="background: #f5f3ff; color: #6d28d9; border: 1px solid #ddd6fe; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">👁️ Visitado ${item.lastVisitDays === 0 ? 'HOY' : `hace ${item.lastVisitDays}d`}</span>`
+                ? `<span style="background: ${isDark ? 'rgba(139,92,246,0.18)' : '#f5f3ff'}; color: ${isDark ? '#c4b5fd' : '#6d28d9'}; border: 1px solid ${isDark ? 'rgba(139,92,246,0.35)' : '#ddd6fe'}; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">👁️ Visitado ${item.lastVisitDays === 0 ? 'HOY' : `hace ${item.lastVisitDays}d`}</span>`
                 : '';
 
             const clientCodeStr = String(c.code || '');
@@ -1036,20 +1225,20 @@ window.openNearbyRadarModal = async function() {
             const hasPhoneDigits = /\d/.test(cleanRadarPhone);
 
             return `
-                <div style="background: white; border: 1px solid #e2e8f0; border-radius: 18px; padding: 12px 14px; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);">
+                <div style="background: ${cardBg}; border: 1px solid ${borderCol}; border-radius: 18px; padding: 12px 14px; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);">
                     <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px;">
                         <div style="min-width: 0; flex: 1;">
                             <div style="display: flex; align-items: center; gap: 6px;">
                                 <span style="background: #0f172a; color: white; font-size: 10px; font-weight: 900; padding: 2px 6px; border-radius: 6px;">#${idx + 1}</span>
-                                <span style="font-size: 11px; font-weight: 800; color: #64748b;">${escapeHtml(c.code || '')}</span>
-                                <span style="font-size: 14px; font-weight: 900; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase;">${escapeHtml(c.name || '')}</span>
+                                <span style="font-size: 11px; font-weight: 800; color: ${mutedCol};">${escapeHtml(c.code || '')}</span>
+                                <span style="font-size: 14px; font-weight: 900; color: ${titleCol}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase;">${escapeHtml(c.name || '')}</span>
                             </div>
-                            <div style="font-size: 11px; font-weight: 700; color: #0369a1; margin-top: 2px; display: flex; align-items: center; gap: 4px;">
+                            <div style="font-size: 11px; font-weight: 700; color: ${locCol}; margin-top: 2px; display: flex; align-items: center; gap: 4px;">
                                 <span class="material-icons-round" style="font-size: 13px;">place</span>
                                 <span>${escapeHtml(c.location || 'Sin localidad')}${c.address ? ' · ' + escapeHtml(c.address) : ''}</span>
                             </div>
                         </div>
-                        <div style="background: #f0f9ff; color: #0284c7; border: 1px solid #bae6fd; padding: 4px 9px; border-radius: 10px; font-size: 12px; font-weight: 900; white-space: nowrap; flex-shrink: 0;">
+                        <div style="background: ${distBg}; color: ${distCol}; border: 1px solid ${distBorder}; padding: 4px 9px; border-radius: 10px; font-size: 12px; font-weight: 900; white-space: nowrap; flex-shrink: 0;">
                             📍 ${distFormatted}
                         </div>
                     </div>
@@ -1057,16 +1246,16 @@ window.openNearbyRadarModal = async function() {
                     <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;">
                         ${statusBadge}
                         ${visitBadge}
-                        ${c.schedule ? `<span style="background: #f8fafc; color: #475569; border: 1px solid #e2e8f0; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">🕒 ${escapeHtml(c.schedule)}</span>` : ''}
+                        ${c.schedule ? `<span style="background: ${isDark ? '#0f172a' : '#f8fafc'}; color: ${isDark ? '#cbd5e1' : '#475569'}; border: 1px solid ${borderCol}; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;">🕒 ${escapeHtml(c.schedule)}</span>` : ''}
                     </div>
 
                     ${c.notes ? `
-                        <div style="background: #fffbeb; border-left: 3px solid #f59e0b; padding: 5px 8px; border-radius: 6px; font-size: 11px; color: #92400e; font-weight: 600; margin-bottom: 8px;">
+                        <div style="background: ${isDark ? 'rgba(245, 158, 11, 0.12)' : '#fffbeb'}; border-left: 3px solid #f59e0b; padding: 5px 8px; border-radius: 6px; font-size: 11px; color: ${isDark ? '#fde68a' : '#92400e'}; font-weight: 600; margin-bottom: 8px;">
                             📝 ${escapeHtml(c.notes)}
                         </div>
                     ` : ''}
 
-                    <div class="app-corp-row" style="margin-top: 8px; padding-top: 10px; border-top: 1px solid #f1f5f9;">
+                    <div class="app-corp-row" style="margin-top: 8px; padding-top: 10px; border-top: 1px solid ${sepCol};">
                         ${window.renderCorpActionBtn({ type: 'maps', onclick: mapsAction, label: 'Cómo llegar', compact: true })}
                         ${window.renderCorpActionBtn({ type: 'phone', onclick: hasPhoneDigits ? `window.location.href=${JSON.stringify('tel:' + cleanRadarPhone)}` : '', label: 'Llamar', disabled: !hasPhoneDigits, compact: true })}
                         ${window.renderCorpActionBtn({ type: 'order', onclick: `closeNearbyRadarModal(); window.openNewOrderForClient(${safeCodeJson})`, label: 'Pedido', compact: true })}
@@ -1076,6 +1265,8 @@ window.openNearbyRadarModal = async function() {
             `;
         }).join('') + `</div>`;
     };
+
+    window._radarLastRenderer = renderRadarResults;
 
     if (window.lastUserCoords && window.lastUserCoords.lat && window.lastUserCoords.lng) {
         await renderRadarResults(window.lastUserCoords.lat, window.lastUserCoords.lng, true);

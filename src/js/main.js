@@ -67,6 +67,20 @@ window.addEventListener('online', () => {
             }
         }).catch(err => console.warn("Intento de sincronización tras recuperar red aplazado:", err));
     }
+    if (typeof dataManager !== 'undefined' && typeof dataManager.flushPendingProspectSync === 'function') {
+        try {
+            const prosSync = dataManager.flushPendingProspectSync();
+            if (prosSync && typeof prosSync.then === 'function') {
+                prosSync.then(res => {
+                    if (res && res.pushed) {
+                        console.log("Se han subido automáticamente los posibles clientes pendientes a Google Drive al recuperar cobertura.");
+                    }
+                }).catch(err => console.warn("Intento de sincronización de posibles clientes aplazado:", err));
+            }
+        } catch (err) {
+            console.warn("Error al iniciar sincronización de posibles clientes:", err);
+        }
+    }
 });
 
 window.updateHistoryState = updateHistoryState;

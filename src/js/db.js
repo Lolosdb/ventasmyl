@@ -1,5 +1,5 @@
 class LocalDB {
-    constructor(dbName = 'AppVentasDB', version = 2) { // Upgraded to v2
+    constructor(dbName = 'AppVentasDB', version = 3) { // Upgraded to v3
         this.dbName = dbName;
         this.version = version;
         this.db = null;
@@ -60,6 +60,13 @@ class LocalDB {
                 // Departments Store (New in v2)
                 if (!db.objectStoreNames.contains('departments')) {
                     db.createObjectStore('departments', { keyPath: 'id' });
+                }
+
+                // Prospects Store (Posibles Clientes - New in v3)
+                if (!db.objectStoreNames.contains('prospects')) {
+                    const prospectsStore = db.createObjectStore('prospects', { keyPath: 'id' });
+                    prospectsStore.createIndex('region', 'region', { unique: false });
+                    prospectsStore.createIndex('status', 'status', { unique: false });
                 }
             };
         });

@@ -147,9 +147,13 @@ async function renderDash(isBack = false) {
     const isToday = currentDashDate.getMonth() === new Date().getMonth() &&
                     currentDashDate.getFullYear() === new Date().getFullYear();
 
-    const dueAlertPreview = dueVisitAlerts.slice(0, 2).map(n =>
-        `${_escapeDashHtml(n.clientName)}: "${_escapeDashHtml(n.note)}"`
-    ).join(' · ');
+    const isDarkDash = document.body.classList.contains('dark-mode');
+    const dueAlertPreview = dueVisitAlerts.slice(0, 2).map(n => {
+        const badge = n.isProspect
+            ? `<span style="display:inline-flex;align-items:center;padding:1px 6px;margin-right:4px;border-radius:999px;background:${isDarkDash ? 'rgba(245,158,11,0.22)' : '#fef3c7'};color:${isDarkDash ? '#fcd34d' : '#b45309'};border:1px solid ${isDarkDash ? 'rgba(245,158,11,0.45)' : '#fcd34d'};font-size:9px;font-weight:900;letter-spacing:0.3px;vertical-align:middle;">POSIBLE</span>`
+            : '';
+        return `${badge}${_escapeDashHtml(n.clientName)}: "${_escapeDashHtml(n.note)}"`;
+    }).join(' · ');
 
     // --- Lógica de objetivos dinámicos (3% -> 4% -> 5%) ---
     const th = stats.ventasMes.thresholds || {};
@@ -1363,21 +1367,39 @@ async function renderVisitNotesList() {
     if (!container) return;
 
     const allNotes = await dataManager.getVisitNotes();
+    const dueAlerts = typeof dataManager.getDueVisitAlerts === 'function'
+        ? await dataManager.getDueVisitAlerts()
+        : [];
+    const prospectAlerts = Array.isArray(dueAlerts)
+        ? dueAlerts.filter(a => a && a.isProspect)
+        : [];
+
+    const combined = [
+        ...allNotes.map(n => ({ ...n, isProspect: false })),
+        ...prospectAlerts.map(a => ({
+            ...a,
+            isProspect: true,
+            done: false,
+            date: a.dueDate || a.alertDate || '',
+            createdAt: a.alertDate || a.dueDate || ''
+        }))
+    ];
+
     const todayISO = _getTodayLocalISODash();
     const normFn = window.normalizeTextKey || (s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim());
     const q = normFn(_visitNotesSearch);
 
-    const filtered = allNotes.filter(n => {
+    const filtered = combined.filter(n => {
         if (_visitNotesFilter === 'alerts' && (n.done || !n.alertDate)) return false;
-        if (_visitNotesFilter === 'done' && !n.done) return false;
+        if (_visitNotesFilter === 'done' && (n.isProspect || !n.done)) return false;
         if (q) {
-            const hay = normFn(`${n.clientName || ''} ${n.clientCode || ''} ${n.note || ''}`);
+            const hay = normFn(`${n.clientName || ''} ${n.clientCode || ''} ${n.location || ''} ${n.note || ''} ${n.isProspect ? 'posible prospecto' : ''}`);
             if (!hay.includes(q)) return false;
         }
         return true;
     }).sort((a, b) => {
-        const keyA = a.createdAt || a.date || '';
-        const keyB = b.createdAt || b.date || '';
+        const keyA = a.createdAt || a.alertDate || a.date || '';
+        const keyB = b.createdAt || b.alertDate || b.date || '';
         return String(keyB).localeCompare(String(keyA));
     });
 
@@ -1385,15 +1407,62 @@ async function renderVisitNotesList() {
         container.innerHTML = `
             <div class="vn-empty-state">
                 <span class="material-icons-round">event_note</span>
-                <p>${allNotes.length === 0 ? 'Todavía no has guardado ninguna nota de visita.' : 'No hay notas que coincidan con este filtro.'}</p>
+                <p>${combined.length === 0 ? 'Todavía no has guardado ninguna nota de visita.' : 'No hay notas que coincidan con este filtro.'}</p>
             </div>
         `;
         return;
     }
 
+    const isDark = document.body.classList.contains('dark-mode');
     container.innerHTML = filtered.map(n => {
+        if (n.isProspect) {
+            const safePidAttr = _escapeDashHtml(n.prospectId || '');
+            const alertShort = _formatShortDashDate(n.alertDate || n.dueDate);
+            const isOverdue = n.alertDate && n.alertDate < todayISO;
+            const alertBadgeHtml = n.alertDate
+                ? `<span class="vn-alert-badge ${isOverdue ? 'vn-alert-overdue' : 'vn-alert-today'}">🔔 ${isOverdue ? `Vencida (${alertShort})` : `HOY (${alertShort})`}</span>`
+                : '';
+            const prospectBadge = `<span style="display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;background:${isDark ? 'rgba(245,158,11,0.22)' : '#fef3c7'};color:${isDark ? '#fcd34d' : '#b45309'};border:1px solid ${isDark ? 'rgba(245,158,11,0.45)' : '#fcd34d'};font-size:9.5px;font-weight:900;letter-spacing:0.3px;flex-shrink:0;">POSIBLE</span>`;
+            const amberText = isDark ? '#fbbf24' : '#b45309';
+            const amberCardBorder = isDark ? 'rgba(245,158,11,0.45)' : '#fcd34d';
+            const amberBtnBg = isDark ? 'rgba(245,158,11,0.16)' : '#fffbeb';
+            const locBg = isDark ? '#0f172a' : '#f1f5f9';
+            const locCol = isDark ? '#cbd5e1' : '#475569';
+
+            return `
+                <div class="vn-note-card" style="border-color: ${amberCardBorder};" data-prospect-id="${safePidAttr}">
+                    <div class="vn-note-top" style="cursor: pointer;" data-prospect-id="${safePidAttr}" onclick="openProspectFromVisitNote(this.dataset.prospectId, 'visitNotesModal')">
+                        <button type="button" class="vn-store-link" style="gap: 6px; min-width: 0; color: ${amberText};" data-prospect-id="${safePidAttr}" onclick="event.stopPropagation(); openProspectFromVisitNote(this.dataset.prospectId, 'visitNotesModal')">
+                            ${prospectBadge}
+                            <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${_escapeDashHtml(n.clientName || 'Posible cliente')}</span>
+                            <span class="material-icons-round" style="flex-shrink: 0;">open_in_new</span>
+                        </button>
+                        <span class="vn-note-date">${alertShort}</span>
+                    </div>
+
+                    <div class="vn-note-text" style="cursor: pointer;" data-prospect-id="${safePidAttr}" onclick="openProspectFromVisitNote(this.dataset.prospectId, 'visitNotesModal')">${_escapeDashHtml(n.note || 'Visita programada')}</div>
+
+                    <div class="vn-note-badges">
+                        ${alertBadgeHtml}
+                        ${n.location ? `<span class="vn-alert-badge" style="background: ${locBg}; color: ${locCol};">📍 ${_escapeDashHtml(n.location)}</span>` : ''}
+                    </div>
+
+                    <div class="vn-note-actions vn-note-actions-row">
+                        <button type="button" class="vn-act-btn vn-act-row" style="background: ${amberBtnBg}; border-color: ${amberCardBorder}; color: ${amberText};" data-prospect-id="${safePidAttr}" onclick="openProspectFromVisitNote(this.dataset.prospectId, 'visitNotesModal')">
+                            <span class="material-icons-round">badge</span>
+                            <span>Ver ficha</span>
+                        </button>
+                        <button type="button" class="vn-act-btn vn-act-row vn-act-done" data-prospect-id="${safePidAttr}" onclick="completeProspectVisitAlert(this.dataset.prospectId, 'visit')">
+                            <span class="material-icons-round">check_circle</span>
+                            <span>Hecho</span>
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
         const safeId = _escapeDashHtml(n.id);
-        const safeCode = String(n.clientCode || '').replace(/'/g, "\\'");
+        const safeCodeAttr = _escapeDashHtml(n.clientCode || '');
         const noteDate = _formatShortDashDate(n.date);
         let alertBadgeHtml = '';
 
@@ -1413,7 +1482,7 @@ async function renderVisitNotesList() {
         return `
             <div class="vn-note-card ${n.done ? 'is-done' : ''}">
                 <div class="vn-note-top">
-                    <button type="button" class="vn-store-link" onclick="openClientFromVisitNote('${safeCode}', 'visitNotesModal')">
+                    <button type="button" class="vn-store-link" data-client-code="${safeCodeAttr}" onclick="openClientFromVisitNote(this.dataset.clientCode, 'visitNotesModal')">
                         <span>${_escapeDashHtml(n.clientName || 'Cliente')}</span>
                         <span class="material-icons-round">open_in_new</span>
                     </button>
@@ -1429,29 +1498,29 @@ async function renderVisitNotesList() {
                     <div class="vn-edit-date-row">
                         <label for="vn-edit-date-${safeId}">Alerta:</label>
                         <input type="date" id="vn-edit-date-${safeId}" class="vn-edit-date" value="${_escapeDashHtml(n.alertDate || '')}">
-                        <button type="button" class="vn-edit-clear-date" onclick="document.getElementById('vn-edit-date-${safeId}').value=''" title="Quitar fecha de alerta">✕</button>
+                        <button type="button" class="vn-edit-clear-date" data-date-id="vn-edit-date-${safeId}" onclick="document.getElementById(this.dataset.dateId).value=''" title="Quitar fecha de alerta">✕</button>
                     </div>
                     <div class="vn-edit-actions">
-                        <button type="button" class="vn-edit-btn vn-edit-cancel" onclick="cancelEditVisitNote('${safeId}')">Cancelar</button>
-                        <button type="button" class="vn-edit-btn vn-edit-save" onclick="saveEditVisitNote('${safeId}')">Guardar</button>
+                        <button type="button" class="vn-edit-btn vn-edit-cancel" data-note-id="${safeId}" onclick="cancelEditVisitNote(this.dataset.noteId)">Cancelar</button>
+                        <button type="button" class="vn-edit-btn vn-edit-save" data-note-id="${safeId}" onclick="saveEditVisitNote(this.dataset.noteId)">Guardar</button>
                     </div>
                 </div>
 
                 <div class="vn-note-actions">
                     ${(!n.done && n.alertDate) ? `
-                    <button type="button" class="vn-act-btn vn-act-snooze" onclick="snoozeVisitNoteFromModal('${safeId}', 7, 'visit')" title="Posponer 7 días">
+                    <button type="button" class="vn-act-btn vn-act-snooze" data-note-id="${safeId}" onclick="snoozeVisitNoteFromModal(this.dataset.noteId, 7, 'visit')" title="Posponer 7 días">
                         <span class="material-icons-round">update</span>
                         <span>+7d</span>
                     </button>` : ''}
-                    <button type="button" class="vn-act-btn ${n.done ? 'vn-act-reopen' : 'vn-act-done'}" onclick="toggleVisitNoteStatus('${safeId}', 'visit')">
+                    <button type="button" class="vn-act-btn ${n.done ? 'vn-act-reopen' : 'vn-act-done'}" data-note-id="${safeId}" onclick="toggleVisitNoteStatus(this.dataset.noteId, 'visit')">
                         <span class="material-icons-round">${n.done ? 'replay' : 'check_circle'}</span>
                         <span>${n.done ? 'Reabrir' : 'Hecha'}</span>
                     </button>
-                    <button type="button" class="vn-act-btn vn-act-edit" onclick="startEditVisitNote('${safeId}')" title="Editar nota o alerta">
+                    <button type="button" class="vn-act-btn vn-act-edit" data-note-id="${safeId}" onclick="startEditVisitNote(this.dataset.noteId)" title="Editar nota o alerta">
                         <span class="material-icons-round">edit</span>
                         <span>Editar</span>
                     </button>
-                    <button type="button" class="vn-act-btn vn-act-del" onclick="deleteVisitNoteFromModal('${safeId}')" title="Eliminar nota">
+                    <button type="button" class="vn-act-btn vn-act-del" data-note-id="${safeId}" onclick="deleteVisitNoteFromModal(this.dataset.noteId)" title="Eliminar nota">
                         <span class="material-icons-round">delete_outline</span>
                         <span>Borrar</span>
                     </button>
@@ -1494,6 +1563,7 @@ async function openStartupVisitAlertsModal(dueAlerts = null) {
     }
 
     const todayISO = _getTodayLocalISODash();
+    const isDarkStartup = document.body.classList.contains('dark-mode');
 
     modal.innerHTML = `
         <div class="modal-content vn-modal-shell vn-startup-shell">
@@ -1512,14 +1582,49 @@ async function openStartupVisitAlertsModal(dueAlerts = null) {
 
             <div class="vn-list-body">
                 ${list.map(n => {
+                    if (n.isProspect) {
+                        const safePidAttr = _escapeDashHtml(n.prospectId || '');
+                        const isOverdue = n.alertDate && n.alertDate < todayISO;
+                        const alertShort = _formatShortDashDate(n.alertDate || n.dueDate);
+                        const amberText = isDarkStartup ? '#fbbf24' : '#b45309';
+                        const amberCardBorder = isDarkStartup ? 'rgba(245,158,11,0.45)' : '#fcd34d';
+                        const amberBtnBg = isDarkStartup ? 'rgba(245,158,11,0.16)' : '#fffbeb';
+                        const prospectBadge = `<span style="display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;background:${isDarkStartup ? 'rgba(245,158,11,0.22)' : '#fef3c7'};color:${isDarkStartup ? '#fcd34d' : '#b45309'};border:1px solid ${amberCardBorder};font-size:9.5px;font-weight:900;letter-spacing:0.3px;flex-shrink:0;">POSIBLE</span>`;
+                        return `
+                            <div class="vn-note-card" style="border-color: ${amberCardBorder};" data-prospect-id="${safePidAttr}">
+                                <div class="vn-note-top">
+                                    <button type="button" class="vn-store-link" style="gap: 6px; min-width: 0; color: ${amberText};" data-prospect-id="${safePidAttr}" onclick="openProspectFromVisitNote(this.dataset.prospectId, 'startupVisitAlertsModal')">
+                                        ${prospectBadge}
+                                        <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${_escapeDashHtml(n.clientName || 'Posible cliente')}</span>
+                                        <span class="material-icons-round" style="flex-shrink: 0;">open_in_new</span>
+                                    </button>
+                                    <span class="vn-alert-badge ${isOverdue ? 'vn-alert-overdue' : 'vn-alert-today'}">
+                                        ${isOverdue ? `Vencida ${alertShort}` : `HOY ${alertShort}`}
+                                    </span>
+                                </div>
+                                <div class="vn-note-text" style="cursor: pointer;" data-prospect-id="${safePidAttr}" onclick="openProspectFromVisitNote(this.dataset.prospectId, 'startupVisitAlertsModal')">${_escapeDashHtml(n.note || 'Visita programada')}</div>
+                                ${n.location ? `<div class="vn-note-meta-line">📍 ${_escapeDashHtml(n.location)}</div>` : ''}
+                                <div class="vn-note-actions vn-note-actions-row">
+                                    <button type="button" class="vn-act-btn vn-act-row" style="background: ${amberBtnBg}; border-color: ${amberCardBorder}; color: ${amberText};" data-prospect-id="${safePidAttr}" onclick="openProspectFromVisitNote(this.dataset.prospectId, 'startupVisitAlertsModal')">
+                                        <span class="material-icons-round">badge</span>
+                                        <span>Ver ficha</span>
+                                    </button>
+                                    <button type="button" class="vn-act-btn vn-act-row vn-act-done" data-prospect-id="${safePidAttr}" onclick="completeProspectVisitAlert(this.dataset.prospectId, 'startup')">
+                                        <span class="material-icons-round">check_circle</span>
+                                        <span>Hecho</span>
+                                    </button>
+                                </div>
+                            </div>
+                        `;
+                    }
                     const safeId = _escapeDashHtml(n.id);
-                    const safeCode = String(n.clientCode || '').replace(/'/g, "\\'");
+                    const safeCodeAttr = _escapeDashHtml(n.clientCode || '');
                     const isOverdue = n.alertDate < todayISO;
                     const alertShort = _formatShortDashDate(n.alertDate);
                     return `
                         <div class="vn-note-card">
                             <div class="vn-note-top">
-                                <button type="button" class="vn-store-link" onclick="openClientFromVisitNote('${safeCode}', 'startupVisitAlertsModal')">
+                                <button type="button" class="vn-store-link" data-client-code="${safeCodeAttr}" onclick="openClientFromVisitNote(this.dataset.clientCode, 'startupVisitAlertsModal')">
                                     <span>${_escapeDashHtml(n.clientName || 'Cliente')}</span>
                                     <span class="material-icons-round">open_in_new</span>
                                 </button>
@@ -1530,11 +1635,11 @@ async function openStartupVisitAlertsModal(dueAlerts = null) {
                             <div class="vn-note-text">${_escapeDashHtml(n.note || '')}</div>
                             <div class="vn-note-meta-line">Visita del ${_formatShortDashDate(n.date)}</div>
                             <div class="vn-note-actions vn-note-actions-row">
-                                <button type="button" class="vn-act-btn vn-act-row vn-act-snooze" onclick="snoozeVisitNoteFromModal('${safeId}', 7, 'startup')">
+                                <button type="button" class="vn-act-btn vn-act-row vn-act-snooze" data-note-id="${safeId}" onclick="snoozeVisitNoteFromModal(this.dataset.noteId, 7, 'startup')">
                                     <span class="material-icons-round">update</span>
                                     <span>Posponer +7d</span>
                                 </button>
-                                <button type="button" class="vn-act-btn vn-act-row vn-act-done" onclick="toggleVisitNoteStatus('${safeId}', 'startup')">
+                                <button type="button" class="vn-act-btn vn-act-row vn-act-done" data-note-id="${safeId}" onclick="toggleVisitNoteStatus(this.dataset.noteId, 'startup')">
                                     <span class="material-icons-round">check_circle</span>
                                     <span>Hecha</span>
                                 </button>
@@ -1635,6 +1740,45 @@ function openClientFromVisitNote(clientCode, modalIdToClose) {
     }
 }
 
+function openProspectFromVisitNote(prospectId, modalIdToClose) {
+    if (modalIdToClose) {
+        const m = document.getElementById(modalIdToClose);
+        if (m) m.classList.remove('open');
+        document.body.classList.remove('no-scroll');
+    }
+    if (prospectId && typeof window.openProspectDetailModal === 'function') {
+        window.openProspectDetailModal(prospectId);
+    }
+}
+
+async function completeProspectVisitAlert(prospectId, source = 'visit') {
+    if (!prospectId || typeof dataManager.getProspectById !== 'function' || typeof dataManager.saveProspect !== 'function') {
+        return;
+    }
+    try {
+        const p = await dataManager.getProspectById(prospectId);
+        if (p) {
+            await dataManager.saveProspect({
+                ...p,
+                nextVisitDate: '',
+                nextVisitNote: ''
+            });
+        }
+    } catch (e) {
+        console.warn('Error al completar alerta de posible cliente:', e);
+    }
+    if (source === 'startup') {
+        const remaining = await dataManager.getDueVisitAlerts();
+        if (remaining.length > 0) await openStartupVisitAlertsModal(remaining);
+        else closeStartupVisitAlertsModal();
+    } else {
+        await renderVisitNotesList();
+    }
+    if (window.currentView === 'dash' && typeof renderDash === 'function') {
+        await renderDash(true);
+    }
+}
+
 window.openVisitNotesModal = openVisitNotesModal;
 window.closeVisitNotesModal = closeVisitNotesModal;
 window.setVisitNotesFilter = setVisitNotesFilter;
@@ -1648,6 +1792,8 @@ window.startEditVisitNote = startEditVisitNote;
 window.cancelEditVisitNote = cancelEditVisitNote;
 window.saveEditVisitNote = saveEditVisitNote;
 window.openClientFromVisitNote = openClientFromVisitNote;
+window.openProspectFromVisitNote = openProspectFromVisitNote;
+window.completeProspectVisitAlert = completeProspectVisitAlert;
 
 
 

@@ -33,7 +33,31 @@ function refreshOriginViewAfterClientChange() {
     if (view === 'alertas' && typeof window.renderAlertas === 'function') return window.renderAlertas(true);
     if (view === 'ideas' && typeof window.renderIdeas === 'function') return window.renderIdeas(true);
     if (view === 'pedidos' && typeof window.renderPedidos === 'function') return window.renderPedidos(true);
+    if (view === 'posibles' && typeof window.renderPosibles === 'function') return window.renderPosibles(true);
     if (view === 'clientes' || !view) return renderClientes(true);
+}
+
+function renderClientesTabBar(activeTab = 'clientes', prospectCount = null) {
+    const isClientes = activeTab === 'clientes';
+    const isPosibles = activeTab === 'posibles';
+    const hasCount = typeof prospectCount === 'number' && Number.isFinite(prospectCount) && prospectCount >= 0;
+    const badgeHtml = hasCount
+        ? `<span class="clients-seg-badge">${Math.floor(prospectCount)}</span>`
+        : '';
+
+    return `
+        <div class="clients-seg-tabs" role="tablist" aria-label="Tipo de clientes">
+            <button type="button" role="tab" aria-selected="${isClientes ? 'true' : 'false'}" class="clients-seg-btn ${isClientes ? 'is-active' : ''}" onclick="renderClientes()">
+                <span class="material-icons-round">groups</span>
+                <span>Clientes</span>
+            </button>
+            <button type="button" role="tab" aria-selected="${isPosibles ? 'true' : 'false'}" class="clients-seg-btn ${isPosibles ? 'is-active' : ''}" onclick="if(typeof renderPosibles==='function') renderPosibles()">
+                <span class="material-icons-round">person_search</span>
+                <span>Posibles</span>
+                ${badgeHtml}
+            </button>
+        </div>
+    `;
 }
 
 async function renderClientes(isBack = false) {
@@ -48,7 +72,18 @@ async function renderClientes(isBack = false) {
     const pendingOps = await dataManager.getPendingClientOps();
     const pendingCount = Array.isArray(pendingOps) ? pendingOps.length : 0;
 
+    let prospectCount = 0;
+    try {
+        if (typeof dataManager.getProspects === 'function') {
+            const prospects = await dataManager.getProspects();
+            prospectCount = Array.isArray(prospects) ? prospects.length : 0;
+        }
+    } catch (e) {
+        prospectCount = 0;
+    }
+
     let contentHtml = '<main style="padding: 1rem 1.25rem; padding-bottom: 100px;" class="view-enter">';
+    contentHtml += renderClientesTabBar('clientes', prospectCount);
 
     // Panel Superior Unificado de Gestión de Clientes
     contentHtml += `
@@ -746,7 +781,15 @@ function closeClientDetailModal() {
     document.body.classList.remove('no-scroll');
 }
 
-async function openNewClientModal(code = null) {
+function closeNewClientModal() {
+    const modal = document.getElementById('newClientModal');
+    if (modal) modal.classList.remove('open');
+    const banner = document.getElementById('ncProspectConversionBanner');
+    if (banner) banner.style.display = 'none';
+    window._pendingProspectConversion = null;
+}
+
+async function openNewClientModal(code = null, prefill = null) {
     injectClientModals();
     const modal = document.getElementById('newClientModal');
     const detailModal = document.getElementById('clientDetailModal');
@@ -760,7 +803,11 @@ async function openNewClientModal(code = null) {
     form.reset();
     delete form.dataset.originalCode;
 
+    const conversionBanner = document.getElementById('ncProspectConversionBanner');
+    if (conversionBanner) conversionBanner.style.display = 'none';
+
     if (code) {
+        window._pendingProspectConversion = null;
         const client = await dataManager.getClientByCode(code);
         if (!client) {
             alert('Cliente no encontrado');
@@ -788,6 +835,33 @@ async function openNewClientModal(code = null) {
     } else {
         form.dataset.isEdit = 'false';
         modal.querySelector('h2').textContent = 'Nuevo Cliente';
+
+        const pendingPrefill = prefill || window._pendingProspectConversion || null;
+        if (pendingPrefill && typeof pendingPrefill === 'object') {
+            window._pendingProspectConversion = pendingPrefill;
+            if (conversionBanner) {
+                const isDark = document.body.classList.contains('dark-mode');
+                conversionBanner.style.background = isDark ? 'rgba(245, 158, 11, 0.16)' : '#fffbeb';
+                conversionBanner.style.borderColor = isDark ? 'rgba(245, 158, 11, 0.42)' : '#fde68a';
+                conversionBanner.style.color = isDark ? '#fcd34d' : '#92400e';
+                conversionBanner.style.display = 'flex';
+            }
+
+            const setIfExists = (id, val) => {
+                const el = document.getElementById(id);
+                if (el && val !== undefined && val !== null) el.value = String(val);
+            };
+            setIfExists('ncName', pendingPrefill.name);
+            setIfExists('ncAddress', pendingPrefill.address);
+            setIfExists('ncLocation', pendingPrefill.location);
+            setIfExists('ncProvince', pendingPrefill.province);
+            setIfExists('ncContact', pendingPrefill.contact);
+            setIfExists('ncPhone', pendingPrefill.phone);
+            setIfExists('ncEmail', pendingPrefill.email);
+            setIfExists('ncLat', pendingPrefill.lat);
+            setIfExists('ncLng', pendingPrefill.lng);
+            setIfExists('ncNotes', pendingPrefill.notes);
+        }
     }
 
     if (typeof window.initClearableInputs === 'function') window.initClearableInputs(modal);
@@ -838,12 +912,33 @@ async function saveNewClient() {
         else res = await dataManager.saveNewClientToDrive(scriptUrl, filename, data);
 
         if (res.success) {
-            if (res.warning) {
-                alert("⚠️ " + res.warning);
+            const pendingConversion = !isEdit ? window._pendingProspectConversion : null;
+            if (pendingConversion && pendingConversion.prospectId) {
+                try {
+                    if (typeof dataManager.deleteProspect === 'function') {
+                        await dataManager.deleteProspect(pendingConversion.prospectId);
+                    }
+                } catch (delErr) {
+                    console.warn('No se pudo eliminar el posible cliente tras la conversión:', delErr);
+                }
+                window._pendingProspectConversion = null;
+                if (typeof window.showToast === 'function') {
+                    window.showToast('Posible cliente convertido y movido a Clientes');
+                }
+                if (res.warning) {
+                    alert("⚠️ " + res.warning + "\n\nEl posible cliente se ha convertido y movido a Clientes.");
+                } else {
+                    alert("Cliente guardado. El posible cliente se ha convertido y movido a Clientes.");
+                }
             } else {
-                alert("Cliente guardado correctamente");
+                if (!isEdit) window._pendingProspectConversion = null;
+                if (res.warning) {
+                    alert("⚠️ " + res.warning);
+                } else {
+                    alert("Cliente guardado correctamente");
+                }
             }
-            document.getElementById('newClientModal').classList.remove('open');
+            closeNewClientModal();
             closeClientDetailModal();
             refreshOriginViewAfterClientChange();
         } else alert("Error: " + res.message);
@@ -1054,13 +1149,17 @@ function injectClientModals() {
                         <span class="material-icons-round" style="color: #ffffff; font-size: 22px;">person_add</span>
                         <h2 class="pro-client-title" style="margin: 0; font-size: 17px;">Nuevo Cliente</h2>
                     </div>
-                    <button type="button" class="pro-header-icon-btn" onclick="document.getElementById('newClientModal').classList.remove('open')">
+                    <button type="button" class="pro-header-icon-btn" onclick="closeNewClientModal()">
                         <span class="material-icons-round">close</span>
                     </button>
                 </div>
                 
                 <form id="newClientForm" onsubmit="event.preventDefault(); saveNewClient();" onkeydown="handleFormNavigation(event)" style="display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden;">
                     <div class="pro-modal-body" style="flex: 1 1 auto; min-height: 0; overflow-y: auto;">
+                        <div id="ncProspectConversionBanner" style="display: none; align-items: center; gap: 8px; padding: 10px 12px; margin-bottom: 12px; border-radius: 12px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 12.5px; font-weight: 600; line-height: 1.35;">
+                            <span class="material-icons-round" style="font-size: 18px; color: #d97706; flex-shrink: 0;">swap_horiz</span>
+                            <span>Convirtiendo posible cliente — añade el código de cliente y guarda</span>
+                        </div>
                         
                         <!-- SECCIÓN 1: IDENTIDAD COMERCIAL -->
                         <div class="pro-section-card">
@@ -1184,7 +1283,7 @@ function injectClientModals() {
                     </div>
 
                     <div style="background: #ffffff; border-top: 1px solid #e2e8f0; display: grid; grid-template-columns: 1fr 1.3fr; gap: 10px; padding: 14px 16px;">
-                        <button type="button" class="pro-btn-secondary-action" onclick="document.getElementById('newClientModal').classList.remove('open')">
+                        <button type="button" class="pro-btn-secondary-action" onclick="closeNewClientModal()">
                             <span class="material-icons-round">close</span>
                             <span>Cancelar</span>
                         </button>
@@ -1421,6 +1520,7 @@ async function saveQuickClientNotes(clientCode, isAutoFromVoice = false, source 
 
 // Globales
 window.renderClientes = renderClientes;
+window.renderClientesTabBar = renderClientesTabBar;
 window.filterClients = filterClients;
 window.clearClientSearch = clearClientSearch;
 window.toggleClientRegionFilter = toggleClientRegionFilter;
@@ -1428,6 +1528,7 @@ window.showMoreClients = showMoreClients;
 window.openClientDetailModal = openClientDetailModal;
 window.closeClientDetailModal = closeClientDetailModal;
 window.openNewClientModal = openNewClientModal;
+window.closeNewClientModal = closeNewClientModal;
 window.saveNewClient = saveNewClient;
 window.handleClientImport = handleClientImport;
 window.handleDriveImport = handleDriveImport;

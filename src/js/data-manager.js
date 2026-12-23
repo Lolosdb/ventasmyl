@@ -17,6 +17,52 @@ function normalizeTextKey(str) {
 
 window.normalizeTextKey = normalizeTextKey;
 
+/**
+ * Normaliza la comunidad/región de un posible cliente a uno de los valores canónicos:
+ * 'ASTURIAS' | 'CANTABRIA' | 'LEON' | 'GALICIA' (por defecto 'ASTURIAS').
+ */
+function normalizeProspectRegion(province, location, explicitRegion) {
+    const matchRegion = (raw) => {
+        const key = normalizeTextKey(raw);
+        if (!key) return null;
+        if (key === 'asturias' || key.includes('asturias')) return 'ASTURIAS';
+        if (key === 'cantabria' || key.includes('cantabria')) return 'CANTABRIA';
+        if (key === 'leon' || key.includes('leon') || key.includes('palencia') || key.includes('zamora') || key.includes('bierzo') || key.includes('castilla y leon')) return 'LEON';
+        if (key === 'galicia' || key.includes('galicia') || key.includes('coruna') || key.includes('lugo') || key.includes('ourense') || key.includes('orense') || key.includes('pontevedra')) return 'GALICIA';
+        return null;
+    };
+
+    const fromExplicit = matchRegion(explicitRegion);
+    if (fromExplicit) return fromExplicit;
+
+    const fromProvince = matchRegion(province);
+    if (fromProvince) return fromProvince;
+
+    const locKey = normalizeTextKey(location);
+    if (locKey) {
+        if (/(oviedo|gijon|aviles|mieres|langreo|siero|llanes|ribadesella|luarca|navia|tineo|villaviciosa|grado|pravia|laviana|cangas de onis|cangas del narcea|asturias)/.test(locKey)) {
+            return 'ASTURIAS';
+        }
+        if (/(santander|torrelavega|castro urdiales|camargo|laredo|santona|suances|reinosa|cabezon de la sal|san vicente de la barquera|potes|cantabria)/.test(locKey)) {
+            return 'CANTABRIA';
+        }
+        if (/(leon|ponferrada|astorga|bembibre|la baneza|san andres del rabanedo|villaquilambre|palencia|zamora)/.test(locKey)) {
+            return 'LEON';
+        }
+        if (/(coruna|lugo|ourense|orense|pontevedra|vigo|santiago|ferrol|ribadeo|monforte|viveiro|foz|vilagarcia|cangas do morrazo|galicia)/.test(locKey)) {
+            return 'GALICIA';
+        }
+    }
+
+    return 'ASTURIAS';
+}
+
+window.normalizeProspectRegion = normalizeProspectRegion;
+
+const PROSPECTS_FILENAME = 'Posibles_Clientes.json';
+const PROSPECTS_VALID_STATUSES = ['nuevo', 'visitado', 'interesado', 'descartado'];
+const PROSPECTS_SYNC_META_KEY = 'prospects_sync_meta';
+
 function getYearFromDate(dateStr) {
     if (!dateStr) return null;
     const cleanDate = String(dateStr).trim();
@@ -1226,9 +1272,563 @@ class DataManager {
     async getDueVisitAlerts(referenceDateISO = null) {
         const todayISO = referenceDateISO || this._getLocalDateISO();
         const notes = await this.getVisitNotes();
-        return notes
-            .filter(n => !n.done && n.alertDate && String(n.alertDate).trim() !== '' && n.alertDate <= todayISO)
+        const clientAlerts = notes
+            .filter(n => !n.done && n.alertDate && String(n.alertDate).trim() !== '' && n.alertDate <= todayISO);
+
+        let prospectAlerts = [];
+        try {
+            const prospects = await this.getProspects();
+            prospectAlerts = (prospects || [])
+                .filter(p => p && p.status !== 'descartado' && p.nextVisitDate && String(p.nextVisitDate).trim() !== '' && String(p.nextVisitDate).trim() <= todayISO)
+                .map(p => {
+                    const dueDate = String(p.nextVisitDate).trim();
+                    return {
+                        id: `pros_alert_${p.id}`,
+                        isProspect: true,
+                        prospectId: p.id,
+                        clientCode: '',
+                        clientName: p.name || 'Posible cliente',
+                        date: dueDate,
+                        note: p.nextVisitNote || ('Visita programada' + (p.location ? ' · ' + p.location : '')),
+                        alertDate: dueDate,
+                        dueDate: dueDate,
+                        location: p.location || '',
+                        status: p.status || 'nuevo',
+                        done: false
+                    };
+                });
+        } catch (err) {
+            console.warn('Error cargando alertas de posibles clientes:', err);
+        }
+
+        return [...clientAlerts, ...prospectAlerts]
             .sort((a, b) => String(a.alertDate).localeCompare(String(b.alertDate)));
+    }
+
+    // --- POSIBLES CLIENTES (PROSPECTS) ---
+    _getScriptUrl() {
+        return (typeof localStorage !== 'undefined' ? localStorage.getItem('apps_script_url') : '') ||
+            (typeof DEFAULT_SCRIPT_URL !== 'undefined' ? DEFAULT_SCRIPT_URL :
+                (typeof GOOGLE_SCRIPT_URL !== 'undefined' ? GOOGLE_SCRIPT_URL : ''));
+    }
+
+    _utf8ToBase64(str) {
+        const input = String(str || '');
+        if (typeof TextEncoder !== 'undefined') {
+            const bytes = new TextEncoder().encode(input);
+            let binary = '';
+            const chunkSize = 0x8000;
+            for (let i = 0; i < bytes.length; i += chunkSize) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+            }
+            return btoa(binary);
+        }
+        return btoa(unescape(encodeURIComponent(input)));
+    }
+
+    _base64ToUtf8(base64Str) {
+        const binary = atob(String(base64Str || '').trim());
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+        if (typeof TextDecoder !== 'undefined') {
+            return new TextDecoder('utf-8').decode(bytes);
+        }
+        return decodeURIComponent(escape(binary));
+    }
+
+    normalizeProspectRegion(province, location, explicitRegion) {
+        return normalizeProspectRegion(province, location, explicitRegion);
+    }
+
+    _normalizeProspectCoord(val) {
+        if (val === null || val === undefined || String(val).trim() === '') return '';
+        const cleaned = String(val).trim().replace(',', '.');
+        const num = Number(cleaned);
+        return Number.isFinite(num) ? num : '';
+    }
+
+    _normalizeProspectStatus(status) {
+        const key = normalizeTextKey(status);
+        return PROSPECTS_VALID_STATUSES.includes(key) ? key : 'nuevo';
+    }
+
+    _normalizeProspectNotesHistory(history) {
+        if (!Array.isArray(history)) return [];
+        const normalized = history
+            .filter(item => item && String(item.text || '').trim() !== '')
+            .map((item, idx) => ({
+                id: item.id ? String(item.id).trim() : `pn_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+                date: item.date ? this._normalizeExcelDate(item.date) : this._getLocalDateISO(),
+                text: String(item.text).trim()
+            }));
+        normalized.sort((a, b) => {
+            const cmp = String(b.date || '').localeCompare(String(a.date || ''));
+            if (cmp !== 0) return cmp;
+            return String(b.id || '').localeCompare(String(a.id || ''));
+        });
+        return normalized;
+    }
+
+    _normalizeProspectRecord(prospect, existing = null, opts = {}) {
+        const nowISO = new Date().toISOString();
+        const base = existing || {};
+        const src = prospect || {};
+
+        const id = String(src.id || base.id || `pros_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`).trim();
+        const location = src.location !== undefined ? String(src.location || '').trim() : String(base.location || '').trim();
+        const province = src.province !== undefined ? String(src.province || '').trim() : String(base.province || '').trim();
+        const explicitRegion = src.region !== undefined ? src.region : base.region;
+        const region = normalizeProspectRegion(province, location, explicitRegion);
+
+        const rawHistory = src.notesHistory !== undefined ? src.notesHistory : base.notesHistory;
+        const notesHistory = this._normalizeProspectNotesHistory(rawHistory);
+        const latestNoteText = notesHistory.length > 0 ? notesHistory[0].text : '';
+
+        const rawNotes = src.notes !== undefined ? String(src.notes || '').trim() : String(base.notes || '').trim();
+        const notes = rawNotes || latestNoteText;
+
+        const rawNextVisitDate = src.nextVisitDate !== undefined ? src.nextVisitDate : base.nextVisitDate;
+        const nextVisitDate = rawNextVisitDate ? this._normalizeExcelDate(rawNextVisitDate) : '';
+
+        const status = src.status !== undefined
+            ? this._normalizeProspectStatus(src.status)
+            : this._normalizeProspectStatus(base.status);
+
+        const createdAt = base.createdAt || src.createdAt || nowISO;
+        const updatedAt = (opts.preserveUpdatedAt && src.updatedAt) ? String(src.updatedAt) : nowISO;
+
+        return {
+            id,
+            name: src.name !== undefined ? String(src.name || '').trim() : String(base.name || '').trim(),
+            address: src.address !== undefined ? String(src.address || '').trim() : String(base.address || '').trim(),
+            location,
+            province,
+            region,
+            contact: src.contact !== undefined ? String(src.contact || '').trim() : String(base.contact || '').trim(),
+            phone: src.phone !== undefined ? String(src.phone || '').trim() : String(base.phone || '').trim(),
+            email: src.email !== undefined ? String(src.email || '').trim() : String(base.email || '').trim(),
+            status,
+            lat: src.lat !== undefined ? this._normalizeProspectCoord(src.lat) : this._normalizeProspectCoord(base.lat),
+            lng: src.lng !== undefined ? this._normalizeProspectCoord(src.lng) : this._normalizeProspectCoord(base.lng),
+            nextVisitDate,
+            nextVisitNote: src.nextVisitNote !== undefined ? String(src.nextVisitNote || '').trim() : String(base.nextVisitNote || '').trim(),
+            notesHistory,
+            notes,
+            createdAt,
+            updatedAt
+        };
+    }
+
+    async getProspects() {
+        const list = await this.db.getAll('prospects');
+        return Array.isArray(list) ? list : [];
+    }
+
+    async getProspectById(id) {
+        if (!id) return null;
+        return (await this.db.get('prospects', String(id).trim())) || null;
+    }
+
+    async getProspectsSyncMeta() {
+        const stored = await this.db.get('config', PROSPECTS_SYNC_META_KEY);
+        return {
+            key: PROSPECTS_SYNC_META_KEY,
+            pending: Boolean(stored?.pending),
+            lastSync: stored?.lastSync || null,
+            updatedAt: stored?.updatedAt || null,
+            deletedIds: Array.isArray(stored?.deletedIds)
+                ? Array.from(new Set(stored.deletedIds.map(id => String(id).trim()).filter(Boolean)))
+                : []
+        };
+    }
+
+    async _saveProspectsSyncMeta(meta) {
+        const cleanDeleted = Array.isArray(meta?.deletedIds)
+            ? Array.from(new Set(meta.deletedIds.map(id => String(id).trim()).filter(Boolean))).slice(-1000)
+            : [];
+        const record = {
+            key: PROSPECTS_SYNC_META_KEY,
+            pending: Boolean(meta?.pending),
+            lastSync: meta?.lastSync || null,
+            updatedAt: meta?.updatedAt || null,
+            deletedIds: cleanDeleted
+        };
+        await this.db.put('config', record);
+        return record;
+    }
+
+    async hasPendingProspectSync() {
+        const meta = await this.getProspectsSyncMeta();
+        return Boolean(meta.pending);
+    }
+
+    async saveProspect(prospect, opts = {}) {
+        if (!prospect || typeof prospect !== 'object') {
+            throw new Error('Datos de posible cliente no válidos.');
+        }
+
+        const existing = prospect.id ? await this.getProspectById(prospect.id) : null;
+        const record = this._normalizeProspectRecord(prospect, existing, opts);
+
+        if (!record.name) {
+            throw new Error('El nombre de la tienda o posible cliente es obligatorio.');
+        }
+
+        await this.db.put('prospects', record);
+
+        const prevMeta = await this.getProspectsSyncMeta();
+        const deletedIds = prevMeta.deletedIds.filter(did => did !== record.id);
+        await this._saveProspectsSyncMeta({
+            pending: true,
+            lastSync: prevMeta.lastSync,
+            updatedAt: record.updatedAt,
+            deletedIds
+        });
+
+        if (!opts.skipDriveSync) {
+            this.pushProspectsToDrive().catch(() => {});
+        }
+
+        return record;
+    }
+
+    async deleteProspect(id, opts = {}) {
+        const targetId = String(id || '').trim();
+        if (!targetId) return false;
+
+        await this.db.delete('prospects', targetId);
+
+        const prevMeta = await this.getProspectsSyncMeta();
+        const deletedIds = prevMeta.deletedIds.includes(targetId)
+            ? prevMeta.deletedIds
+            : [...prevMeta.deletedIds, targetId];
+        await this._saveProspectsSyncMeta({
+            pending: true,
+            lastSync: prevMeta.lastSync,
+            updatedAt: new Date().toISOString(),
+            deletedIds
+        });
+
+        if (!opts.skipDriveSync) {
+            this.pushProspectsToDrive().catch(() => {});
+        }
+
+        return true;
+    }
+
+    async addProspectNote(id, text, dateStr = null) {
+        const prospect = await this.getProspectById(id);
+        if (!prospect) throw new Error('Posible cliente no encontrado.');
+
+        const cleanText = String(text || '').trim();
+        if (!cleanText) throw new Error('El texto de la nota no puede estar vacío.');
+
+        const noteDate = dateStr ? this._normalizeExcelDate(dateStr) : this._getLocalDateISO();
+        const newNote = {
+            id: `pn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            date: noteDate,
+            text: cleanText
+        };
+
+        const currentHistory = Array.isArray(prospect.notesHistory) ? prospect.notesHistory : [];
+        const notesHistory = this._normalizeProspectNotesHistory([newNote, ...currentHistory]);
+        const notes = notesHistory.length > 0 ? notesHistory[0].text : '';
+
+        return await this.saveProspect({
+            ...prospect,
+            notesHistory,
+            notes
+        });
+    }
+
+    async deleteProspectNote(id, noteId) {
+        const prospect = await this.getProspectById(id);
+        if (!prospect) throw new Error('Posible cliente no encontrado.');
+
+        const targetNoteId = String(noteId || '').trim();
+        const currentHistory = Array.isArray(prospect.notesHistory) ? prospect.notesHistory : [];
+        const notesHistory = this._normalizeProspectNotesHistory(
+            currentHistory.filter(n => n && String(n.id) !== targetNoteId)
+        );
+        const notes = notesHistory.length > 0 ? notesHistory[0].text : '';
+
+        return await this.saveProspect({
+            ...prospect,
+            notesHistory,
+            notes
+        });
+    }
+
+    async pushProspectsToDrive() {
+        if (this._isPushingProspects) {
+            return { success: false, busy: true, message: 'Ya hay una subida de posibles clientes en curso.' };
+        }
+        const scriptUrl = this._getScriptUrl();
+        if (!scriptUrl || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+            return { success: false, offline: true, message: 'Sin conexión o URL de Google Drive no configurada.' };
+        }
+
+        this._isPushingProspects = true;
+        try {
+            const [prospects, meta] = await Promise.all([
+                this.getProspects(),
+                this.getProspectsSyncMeta()
+            ]);
+            const pushTimestamp = new Date().toISOString();
+            const payload = {
+                version: 1,
+                updatedAt: pushTimestamp,
+                prospects,
+                deletedIds: meta.deletedIds || []
+            };
+            const base64Body = this._utf8ToBase64(JSON.stringify(payload));
+            const uploadUrl = `${scriptUrl}?action=save&filename=${encodeURIComponent(PROSPECTS_FILENAME)}`;
+            const res = await this._safeFetchJson(uploadUrl, {
+                method: 'POST',
+                body: base64Body
+            });
+
+            if (res.status === 'success' || res.success) {
+                const latestMeta = await this.getProspectsSyncMeta();
+                const hasConcurrentEdit = latestMeta.updatedAt !== meta.updatedAt;
+                await this._saveProspectsSyncMeta({
+                    pending: hasConcurrentEdit,
+                    lastSync: pushTimestamp,
+                    updatedAt: latestMeta.updatedAt,
+                    deletedIds: latestMeta.deletedIds
+                });
+                return { success: true, count: prospects.length, updatedAt: pushTimestamp };
+            }
+            throw new Error(res.message || 'Error al guardar posibles clientes en Google Drive.');
+        } catch (err) {
+            console.warn('Error subiendo posibles clientes a Drive:', err.message);
+            return { success: false, message: err.message || 'Error de conexión con Google Drive.' };
+        } finally {
+            this._isPushingProspects = false;
+        }
+    }
+
+    async pullProspectsFromDrive({ merge = true } = {}) {
+        const scriptUrl = this._getScriptUrl();
+        if (!scriptUrl || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+            return { success: false, offline: true, message: 'Sin conexión o URL de Google Drive no configurada.' };
+        }
+
+        try {
+            const res = await this._safeFetchJson(`${scriptUrl}?action=get&filename=${encodeURIComponent(PROSPECTS_FILENAME)}`);
+
+            if (res.status !== 'success' && !res.success) {
+                const msg = String(res.message || '');
+                if (/no se encontr|not found/i.test(msg)) {
+                    return { success: true, count: 0, notFound: true, message: 'Aún no existe archivo de posibles clientes en Drive.' };
+                }
+                throw new Error(msg || 'Error al descargar posibles clientes de Google Drive.');
+            }
+
+            if (!res.data) {
+                return { success: true, count: 0, notFound: true, message: 'El archivo de posibles clientes en Drive está vacío.' };
+            }
+
+            const decodedText = this._base64ToUtf8(res.data);
+            const remotePayload = JSON.parse(decodedText);
+            if (!remotePayload || !Array.isArray(remotePayload.prospects)) {
+                throw new Error('Formato no válido en Posibles_Clientes.json.');
+            }
+
+            const remoteDeletedIds = Array.isArray(remotePayload.deletedIds)
+                ? Array.from(new Set(remotePayload.deletedIds.map(id => String(id).trim()).filter(Boolean)))
+                : [];
+            const remoteList = remotePayload.prospects
+                .filter(p => p && p.id)
+                .map(p => this._normalizeProspectRecord(p, null, { preserveUpdatedAt: true }));
+
+            const [localList, meta] = await Promise.all([
+                this.getProspects(),
+                this.getProspectsSyncMeta()
+            ]);
+
+            if (!merge) {
+                const remoteDeletedSet = new Set(remoteDeletedIds);
+                const finalList = remoteList.filter(p => !remoteDeletedSet.has(p.id));
+                await this.db.replaceStore('prospects', finalList);
+                await this._saveProspectsSyncMeta({
+                    pending: false,
+                    lastSync: new Date().toISOString(),
+                    updatedAt: remotePayload.updatedAt || new Date().toISOString(),
+                    deletedIds: remoteDeletedIds
+                });
+                return {
+                    success: true,
+                    count: finalList.length,
+                    pulled: finalList.length,
+                    notFound: false,
+                    localDiffersFromRemote: false,
+                    remoteChangedLocal: true
+                };
+            }
+
+            const localDeletedSet = new Set(meta.deletedIds || []);
+            const remoteDeletedSet = new Set(remoteDeletedIds);
+            const combinedDeletedSet = new Set([...localDeletedSet, ...remoteDeletedSet]);
+
+            const localMap = new Map();
+            localList.forEach(p => { if (p && p.id) localMap.set(String(p.id).trim(), p); });
+
+            const remoteMap = new Map();
+            remoteList.forEach(p => { if (p && p.id) remoteMap.set(String(p.id).trim(), p); });
+
+            const allIds = new Set([...localMap.keys(), ...remoteMap.keys()]);
+            const merged = [];
+            let localDiffersFromRemote = false;
+            let remoteChangedLocal = false;
+
+            const toTime = (item) => {
+                const ts = Date.parse(item?.updatedAt || item?.createdAt || '');
+                return Number.isNaN(ts) ? 0 : ts;
+            };
+
+            allIds.forEach(id => {
+                if (combinedDeletedSet.has(id)) {
+                    if (localMap.has(id)) remoteChangedLocal = true;
+                    if (remoteMap.has(id)) localDiffersFromRemote = true;
+                    return;
+                }
+                const localItem = localMap.get(id);
+                const remoteItem = remoteMap.get(id);
+                if (localItem && !remoteItem) {
+                    merged.push(localItem);
+                    localDiffersFromRemote = true;
+                } else if (!localItem && remoteItem) {
+                    merged.push(remoteItem);
+                    remoteChangedLocal = true;
+                } else if (localItem && remoteItem) {
+                    const localTime = toTime(localItem);
+                    const remoteTime = toTime(remoteItem);
+                    if (remoteTime > localTime) {
+                        merged.push(remoteItem);
+                        remoteChangedLocal = true;
+                    } else if (localTime > remoteTime) {
+                        merged.push(localItem);
+                        localDiffersFromRemote = true;
+                    } else {
+                        merged.push(localItem);
+                        if (JSON.stringify(localItem) !== JSON.stringify(remoteItem)) {
+                            localDiffersFromRemote = true;
+                        }
+                    }
+                }
+            });
+
+            // Verificar si hay tombstones locales que aún no conoce Drive
+            localDeletedSet.forEach(id => {
+                if (!remoteDeletedSet.has(id)) {
+                    localDiffersFromRemote = true;
+                }
+            });
+
+            await this.db.replaceStore('prospects', merged);
+            await this._saveProspectsSyncMeta({
+                pending: localDiffersFromRemote || meta.pending,
+                lastSync: new Date().toISOString(),
+                updatedAt: meta.updatedAt || remotePayload.updatedAt || new Date().toISOString(),
+                deletedIds: Array.from(combinedDeletedSet)
+            });
+
+            return {
+                success: true,
+                count: merged.length,
+                pulled: merged.length,
+                notFound: false,
+                localDiffersFromRemote,
+                remoteChangedLocal
+            };
+        } catch (err) {
+            console.warn('Error descargando posibles clientes de Drive:', err.message);
+            return { success: false, message: err.message || 'Error al descargar posibles clientes de Drive.' };
+        }
+    }
+
+    async syncProspectsWithDrive() {
+        if (this._isSyncingProspects) {
+            return { success: false, count: 0, message: 'Sincronización de posibles clientes ya en curso.', pushed: false, pulled: false };
+        }
+        const scriptUrl = this._getScriptUrl();
+        if (!scriptUrl || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+            const count = (await this.getProspects()).length;
+            return {
+                success: false,
+                offline: true,
+                count,
+                message: 'Sin conexión o URL de Google Drive no configurada.',
+                pushed: false,
+                pulled: false
+            };
+        }
+
+        this._isSyncingProspects = true;
+        try {
+            const pullRes = await this.pullProspectsFromDrive({ merge: true });
+            if (!pullRes.success) {
+                const count = (await this.getProspects()).length;
+                return {
+                    success: false,
+                    count,
+                    message: pullRes.message || 'No se pudo sincronizar posibles clientes con Drive.',
+                    pushed: false,
+                    pulled: false
+                };
+            }
+
+            const [prospects, meta] = await Promise.all([
+                this.getProspects(),
+                this.getProspectsSyncMeta()
+            ]);
+            const shouldPush = meta.pending ||
+                pullRes.localDiffersFromRemote ||
+                (pullRes.notFound && (prospects.length > 0 || (meta.deletedIds && meta.deletedIds.length > 0)));
+
+            let pushed = false;
+            if (shouldPush) {
+                const pushRes = await this.pushProspectsToDrive();
+                if (!pushRes.success) {
+                    return {
+                        success: false,
+                        count: prospects.length,
+                        message: pushRes.message || 'Error al subir cambios de posibles clientes a Drive.',
+                        pushed: false,
+                        pulled: !pullRes.notFound
+                    };
+                }
+                pushed = true;
+            }
+
+            const finalCount = (await this.getProspects()).length;
+            return {
+                success: true,
+                count: finalCount,
+                message: pushed
+                    ? `Posibles clientes sincronizados con Google Drive (${finalCount}).`
+                    : (pullRes.notFound ? 'Sin posibles clientes en Drive todavía.' : `Posibles clientes al día (${finalCount}).`),
+                pushed,
+                pulled: !pullRes.notFound
+            };
+        } finally {
+            this._isSyncingProspects = false;
+        }
+    }
+
+    async flushPendingProspectSync() {
+        const hasPending = await this.hasPendingProspectSync();
+        if (!hasPending) {
+            return { success: true, flushed: 0, message: 'Sin cambios pendientes de posibles clientes.' };
+        }
+        const res = await this.syncProspectsWithDrive();
+        return {
+            ...res,
+            flushed: res.pushed ? res.count : 0
+        };
     }
 
     async recordClientVisit(clientCode, visitNote = '', visitDateISO = null, alertDateISO = '') {
@@ -1725,6 +2325,7 @@ class DataManager {
         const clients = await this.db.getAll('clients');
         const orders = await this.db.getAll('orders');
         const departments = await this.db.getAll('departments');
+        const prospects = await this.db.getAll('prospects');
         const config = await this.db.getAll('config'); // Exportamos TODA la tabla de configuración
 
         const backupData = {
@@ -1733,6 +2334,7 @@ class DataManager {
             clients,
             orders,
             departments,
+            prospects,
             config,
             comm_prefs: commPrefs
         };
@@ -1749,14 +2351,15 @@ class DataManager {
         if (!data || typeof data !== 'object') throw new Error("No data received");
 
         // Soporte para datos envueltos (Payload de Drive)
-        if (!data.orders && !data.clients && data.data && typeof data.data === 'object') {
+        if (!data.orders && !data.clients && !data.prospects && data.data && typeof data.data === 'object') {
             console.log("Detectado backup envuelto en propiedad 'data', desempaquetando...");
             data = data.data;
         }
 
         const hasKnownPayload = Array.isArray(data.clients) || Array.isArray(data.orders) ||
-            Array.isArray(data.departments) || data.config || data.sales_history ||
-            data.invoice_history || data.quarterly_goals || data.quarterly_goals_v2 || data.goals_history;
+            Array.isArray(data.departments) || Array.isArray(data.prospects) || data.config ||
+            data.sales_history || data.invoice_history || data.quarterly_goals ||
+            data.quarterly_goals_v2 || data.goals_history;
 
         if (!hasKnownPayload) {
             throw new Error("Formato de copia de seguridad no válido o vacío.");
@@ -1766,6 +2369,9 @@ class DataManager {
         const clientsToRestore = (Array.isArray(data.clients) && data.clients.length > 0) ? data.clients : null;
         const ordersToRestore = (Array.isArray(data.orders) && data.orders.length > 0) ? data.orders : null;
         const departmentsToRestore = (Array.isArray(data.departments) && data.departments.length > 0) ? data.departments : null;
+        const prospectsToRestore = Array.isArray(data.prospects)
+            ? data.prospects.filter(p => p && p.id).map(p => this._normalizeProspectRecord(p, null, { preserveUpdatedAt: true }))
+            : null;
 
         const configMap = new Map();
         const isModernConfigArray = Array.isArray(data.config);
@@ -1814,6 +2420,9 @@ class DataManager {
         }
         if (departmentsToRestore) {
             await this.db.replaceStore('departments', departmentsToRestore);
+        }
+        if (prospectsToRestore !== null) {
+            await this.db.replaceStore('prospects', prospectsToRestore);
         }
         await this.db.replaceStore('config', Array.from(configMap.values()));
 

@@ -1,0 +1,1377 @@
+/* ==========================================================================
+   POSIBLES CLIENTES (PROSPECTS) — ESTILO MODERNO, COMPACTO Y MÓVIL VERTICAL
+   ========================================================================== */
+
+/* --- 1. CONMUTADOR SEGMENTADO: CLIENTES | POSIBLES --- */
+.clients-seg-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    background: #e2e8f0;
+    border: 1px solid #cbd5e1;
+    border-radius: 14px;
+    padding: 4px;
+    margin-bottom: 10px;
+}
+
+.clients-seg-btn {
+    min-height: 40px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: #475569;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
+    -webkit-tap-highlight-color: transparent;
+    white-space: nowrap;
+}
+
+.clients-seg-btn:active {
+    transform: scale(0.98);
+}
+
+.clients-seg-btn .material-icons-round {
+    font-size: 17px;
+}
+
+.clients-seg-btn.is-active {
+    background: #ffffff;
+    color: #0f172a;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.1);
+}
+
+.clients-seg-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 19px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 900;
+    background: #fef3c7;
+    color: #b45309;
+    border: 1px solid #fde68a;
+    font-variant-numeric: tabular-nums;
+}
+
+.clients-seg-btn.is-active .clients-seg-badge {
+    background: #f59e0b;
+    color: #ffffff;
+    border-color: #f59e0b;
+}
+
+/* --- 2. BARRA SUPERIOR COMPACTA (.pros-toolbar) --- */
+.pros-main {
+    padding: 0.9rem 1rem 100px;
+}
+
+.pros-toolbar {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 18px;
+    padding: 10px 10px 9px;
+    margin-bottom: 10px;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.pros-toolbar-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.pros-summary-block {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.pros-summary-text {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+    flex-wrap: nowrap;
+}
+
+.pros-summary-count {
+    font-size: 15px;
+    font-weight: 900;
+    color: #0f172a;
+    line-height: 1.1;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.pros-summary-sub {
+    font-size: 11px;
+    font-weight: 700;
+    color: #64748b;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pros-dist-bar {
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    display: flex;
+    overflow: hidden;
+    gap: 1px;
+}
+
+.pros-dist-seg {
+    height: 100%;
+    min-width: 0;
+    transition: flex-grow 0.25s ease;
+}
+
+.pros-dist-seg.is-asturias { background: #2563eb; }
+.pros-dist-seg.is-cantabria { background: #ef4444; }
+.pros-dist-seg.is-leon { background: #9333ea; }
+.pros-dist-seg.is-galicia { background: #0891b2; }
+
+.pros-toolbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-shrink: 0;
+}
+
+.pros-btn-sync {
+    position: relative;
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    border: 1.5px solid #e2e8f0;
+    background: #f8fafc;
+    color: #334155;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.pros-btn-sync .material-icons-round {
+    font-size: 20px;
+}
+
+.pros-btn-sync:active {
+    transform: scale(0.94);
+}
+
+.pros-btn-sync.has-pending {
+    border-color: #fcd34d;
+    background: #fffbeb;
+    color: #b45309;
+}
+
+.pros-btn-sync.is-syncing .material-icons-round {
+    animation: prosSpin 0.9s linear infinite;
+}
+
+@keyframes prosSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+.pros-sync-dot {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #f59e0b;
+    border: 1.5px solid #ffffff;
+}
+
+.pros-btn-new {
+    min-height: 42px;
+    padding: 0 13px;
+    border: none;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #009ee3 0%, #0284c7 100%);
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 4px 12px rgba(2, 132, 199, 0.24);
+    transition: transform 0.12s ease;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.pros-btn-new .material-icons-round {
+    font-size: 18px;
+}
+
+.pros-btn-new:active {
+    transform: scale(0.96);
+}
+
+/* Fila ÚNICA horizontal de 4 filtros compactos de región */
+.pros-region-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+    padding-top: 8px;
+    border-top: 1px solid #f1f5f9;
+}
+
+.pros-region-pill {
+    min-height: 40px;
+    min-width: 0;
+    padding: 0 5px;
+    border-radius: 11px;
+    border: 1.5px solid #e2e8f0;
+    background: #f8fafc;
+    color: #334155;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: -0.25px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.pros-region-pill:active {
+    transform: scale(0.96);
+}
+
+.pros-region-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.pros-region-count {
+    font-size: 10px;
+    font-weight: 900;
+    padding: 1px 4.5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.85);
+    line-height: 1.2;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.pros-region-pill[data-region="ASTURIAS"] {
+    background: #eff6ff;
+    border-color: #bfdbfe;
+    color: #1d4ed8;
+}
+.pros-region-pill[data-region="ASTURIAS"].is-active {
+    background: #2563eb;
+    border-color: #1d4ed8;
+    color: #ffffff;
+    box-shadow: 0 3px 10px rgba(37, 99, 235, 0.28);
+}
+
+.pros-region-pill[data-region="CANTABRIA"] {
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #dc2626;
+}
+.pros-region-pill[data-region="CANTABRIA"].is-active {
+    background: #ef4444;
+    border-color: #dc2626;
+    color: #ffffff;
+    box-shadow: 0 3px 10px rgba(239, 68, 68, 0.28);
+}
+
+.pros-region-pill[data-region="LEON"] {
+    background: #faf5ff;
+    border-color: #e9d5ff;
+    color: #7e22ce;
+}
+.pros-region-pill[data-region="LEON"].is-active {
+    background: #9333ea;
+    border-color: #7e22ce;
+    color: #ffffff;
+    box-shadow: 0 3px 10px rgba(147, 51, 234, 0.28);
+}
+
+.pros-region-pill[data-region="GALICIA"] {
+    background: #ecfeff;
+    border-color: #a5f3fc;
+    color: #0e7490;
+}
+.pros-region-pill[data-region="GALICIA"].is-active {
+    background: #0891b2;
+    border-color: #0e7490;
+    color: #ffffff;
+    box-shadow: 0 3px 10px rgba(8, 145, 178, 0.28);
+}
+
+.pros-region-pill.is-active .pros-region-count {
+    background: rgba(255, 255, 255, 0.24);
+    color: #ffffff;
+}
+
+/* Banner sutil de cambios pendientes offline */
+.pros-pending-banner {
+    padding: 8px 10px;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-left: 3px solid #f59e0b;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.pros-pending-info {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #92400e;
+    min-width: 0;
+}
+
+.pros-pending-info .material-icons-round {
+    font-size: 16px;
+    color: #d97706;
+    flex-shrink: 0;
+}
+
+.pros-pending-btn {
+    background: #d97706;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+/* --- 3. BARRA HORIZONTAL DE ESTADO --- */
+.pros-status-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 2px 1px 10px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+}
+
+.pros-status-row::-webkit-scrollbar {
+    display: none;
+}
+
+.pros-status-pill {
+    min-height: 36px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #475569;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.pros-status-pill:active {
+    transform: scale(0.96);
+}
+
+.pros-status-pill-count {
+    font-size: 10.5px;
+    font-weight: 900;
+    padding: 1px 5.5px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    color: #475569;
+    font-variant-numeric: tabular-nums;
+}
+
+.pros-status-pill.is-active {
+    color: #ffffff;
+    border-color: transparent;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
+}
+
+.pros-status-pill[data-status=""].is-active { background: #0f172a; }
+.pros-status-pill[data-status="nuevo"].is-active { background: #0284c7; }
+.pros-status-pill[data-status="visitado"].is-active { background: #7c3aed; }
+.pros-status-pill[data-status="interesado"].is-active { background: #059669; }
+.pros-status-pill[data-status="descartado"].is-active { background: #64748b; }
+
+.pros-status-pill.is-active .pros-status-pill-count {
+    background: rgba(255, 255, 255, 0.24);
+    color: #ffffff;
+}
+
+/* --- 4. LISTA Y TARJETAS DE POSIBLES CLIENTES --- */
+.pros-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.pros-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 16px;
+    padding: 12px 13px;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+    transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.pros-card:active {
+    transform: scale(0.99);
+}
+
+.pros-card.is-discarded {
+    opacity: 0.72;
+}
+
+.pros-card-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pros-card-top {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+
+.pros-card-name {
+    font-size: 14.5px;
+    font-weight: 800;
+    color: #0f172a;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    letter-spacing: -0.2px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.pros-card-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.pros-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2.5px 7px;
+    border-radius: 7px;
+    font-size: 10.5px;
+    font-weight: 800;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.pros-chip .material-icons-round {
+    font-size: 12.5px;
+}
+
+/* Chips de región */
+.pros-chip-region-ASTURIAS { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+.pros-chip-region-CANTABRIA { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
+.pros-chip-region-LEON { background: #faf5ff; color: #7e22ce; border: 1px solid #e9d5ff; }
+.pros-chip-region-GALICIA { background: #ecfeff; color: #0e7490; border: 1px solid #a5f3fc; }
+
+/* Chips de estado */
+.pros-chip-status-nuevo { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; }
+.pros-chip-status-visitado { background: #f5f3ff; color: #6d28d9; border: 1px solid #ddd6fe; }
+.pros-chip-status-interesado { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+.pros-chip-status-descartado { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+
+.pros-chip-contact {
+    background: #f8fafc;
+    color: #334155;
+    border: 1px solid #e2e8f0;
+}
+
+.pros-chip-visit {
+    background: #f0f9ff;
+    color: #0369a1;
+    border: 1px solid #bae6fd;
+}
+
+.pros-chip-visit.is-today {
+    background: #fffbeb;
+    color: #b45309;
+    border-color: #fcd34d;
+}
+
+.pros-chip-visit.is-overdue {
+    background: #fef2f2;
+    color: #dc2626;
+    border-color: #fca5a5;
+}
+
+.pros-chip-notes {
+    background: #fefce8;
+    color: #854d0e;
+    border: 1px solid #fde68a;
+}
+
+.pros-card-chevron {
+    color: #64748b;
+    font-size: 20px !important;
+    flex-shrink: 0;
+}
+
+.pros-empty-box {
+    background: #ffffff;
+    border: 1.5px dashed #cbd5e1;
+    border-radius: 18px;
+    padding: 2rem 1.25rem;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.pros-empty-box .material-icons-round {
+    font-size: 40px;
+    color: #94a3b8;
+}
+
+.pros-empty-title {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 800;
+    color: #334155;
+}
+
+.pros-empty-sub {
+    margin: 0;
+    font-size: 12.5px;
+    color: #64748b;
+    font-weight: 600;
+    max-width: 260px;
+}
+
+/* --- 5. MODAL FICHA DE POSIBLE CLIENTE --- */
+#prospectDetailModal .modal-content,
+#newProspectModal .modal-content {
+    max-height: 92dvh !important;
+    max-width: 540px !important;
+    width: 96% !important;
+    margin: auto;
+    padding: 0;
+    border-radius: 24px;
+    overflow: hidden;
+    display: flex !important;
+    flex-direction: column !important;
+}
+
+#modal-prospect-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+}
+
+.pros-modal-badges {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.pros-header-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+    background: rgba(255, 255, 255, 0.22);
+    border: 1px solid rgba(255, 255, 255, 0.36);
+    color: #ffffff;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+}
+
+.pros-header-pill.is-prospect-tag {
+    background: #fef3c7;
+    color: #92400e;
+    border-color: #fde68a;
+}
+
+.pros-detail-status-bar {
+    flex-shrink: 0;
+    background: #ffffff;
+    border-bottom: 1px solid #e2e8f0;
+    padding: 9px 12px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.pros-quick-status-btn {
+    min-height: 38px;
+    padding: 0 4px;
+    border-radius: 10px;
+    border: 1.5px solid #e2e8f0;
+    background: #f8fafc;
+    color: #475569;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: all 0.14s ease;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.pros-quick-status-btn:active {
+    transform: scale(0.96);
+}
+
+.pros-quick-status-btn[data-status="nuevo"].is-active {
+    background: #0284c7; border-color: #0284c7; color: #ffffff;
+}
+.pros-quick-status-btn[data-status="visitado"].is-active {
+    background: #7c3aed; border-color: #7c3aed; color: #ffffff;
+}
+.pros-quick-status-btn[data-status="interesado"].is-active {
+    background: #059669; border-color: #059669; color: #ffffff;
+}
+.pros-quick-status-btn[data-status="descartado"].is-active {
+    background: #64748b; border-color: #64748b; color: #ffffff;
+}
+
+.pros-detail-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    background: #f1f5f9;
+    padding: 12px 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.pros-detail-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 16px;
+    padding: 12px 13px;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.pros-corp-row-wrap {
+    padding-top: 10px;
+    border-top: 1px solid #f1f5f9;
+}
+
+.pros-alert-status {
+    padding: 8px 10px;
+    border-radius: 10px;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    color: #0369a1;
+}
+
+.pros-alert-status .material-icons-round {
+    font-size: 17px;
+    flex-shrink: 0;
+    margin-top: 1px;
+}
+
+.pros-alert-status.is-today {
+    background: #fffbeb;
+    border-color: #fcd34d;
+    color: #92400e;
+}
+
+.pros-alert-status.is-overdue {
+    background: #fef2f2;
+    border-color: #fca5a5;
+    color: #991b1b;
+}
+
+.pros-visit-note-sub {
+    font-weight: 600;
+    opacity: 0.9;
+    margin-top: 2px;
+    font-size: 11.5px;
+}
+
+.pros-visit-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.pros-visit-btn-save {
+    min-height: 44px;
+    width: 100%;
+    border: none;
+    border-radius: 12px;
+    background: #0f172a;
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+}
+
+.pros-visit-btn-save:active {
+    transform: scale(0.98);
+}
+
+/* Historial de notas con fecha */
+.pros-note-composer {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    padding: 9px 10px;
+}
+
+.pros-note-composer:focus-within {
+    border-color: #0284c7;
+    background: #ffffff;
+}
+
+.pros-note-composer textarea {
+    width: 100%;
+    min-height: 54px;
+    border: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 15px;
+    color: #0f172a;
+    resize: none;
+    outline: none;
+    padding: 0;
+}
+
+.pros-note-composer-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pros-note-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.pros-note-item {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-left: 3px solid #0284c7;
+    border-radius: 11px;
+    padding: 9px 10px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.pros-note-item-content {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.pros-note-date {
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #0284c7;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    margin-bottom: 3px;
+}
+
+.pros-note-text {
+    font-size: 13px;
+    font-weight: 600;
+    color: #1e293b;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.pros-note-del-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #94a3b8;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.pros-note-del-btn:hover,
+.pros-note-del-btn:active {
+    background: #fef2f2;
+    color: #dc2626;
+    border-color: #fecaca;
+}
+
+.pros-note-del-btn .material-icons-round {
+    font-size: 18px;
+}
+
+/* Pie fijo del modal detalle */
+.pros-detail-footer {
+    flex-shrink: 0;
+    background: #ffffff;
+    border-top: 1px solid #e2e8f0;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.pros-btn-convert {
+    min-height: 46px;
+    width: 100%;
+    border: none;
+    border-radius: 13px;
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(16, 185, 129, 0.28);
+}
+
+.pros-btn-convert:active {
+    transform: scale(0.98);
+}
+
+.pros-detail-footer-sub {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.pros-footer-btn {
+    min-height: 42px;
+    border-radius: 11px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+}
+
+.pros-footer-btn .material-icons-round {
+    font-size: 17px;
+}
+
+.pros-footer-btn:active {
+    transform: scale(0.97);
+}
+
+.pros-footer-edit {
+    background: #e0f2fe;
+    color: #0369a1;
+    border: 1px solid #bae6fd;
+}
+
+.pros-footer-delete {
+    background: #fef2f2;
+    color: #dc2626;
+    border: 1px solid #fecaca;
+}
+
+/* --- 6. FORMULARIO NUEVO / EDITAR POSIBLE --- */
+.pros-chip-picker {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.pros-picker-btn {
+    min-height: 42px;
+    padding: 0 4px;
+    border-radius: 10px;
+    border: 1.5px solid #cbd5e1;
+    background: #f8fafc;
+    color: #334155;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: all 0.14s ease;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.pros-picker-btn[data-region="ASTURIAS"].is-active { background: #2563eb; border-color: #1d4ed8; color: #ffffff; }
+.pros-picker-btn[data-region="CANTABRIA"].is-active { background: #ef4444; border-color: #dc2626; color: #ffffff; }
+.pros-picker-btn[data-region="LEON"].is-active { background: #9333ea; border-color: #7e22ce; color: #ffffff; }
+.pros-picker-btn[data-region="GALICIA"].is-active { background: #0891b2; border-color: #0e7490; color: #ffffff; }
+
+.pros-picker-btn[data-status="nuevo"].is-active { background: #0284c7; border-color: #0284c7; color: #ffffff; }
+.pros-picker-btn[data-status="visitado"].is-active { background: #7c3aed; border-color: #7c3aed; color: #ffffff; }
+.pros-picker-btn[data-status="interesado"].is-active { background: #059669; border-color: #059669; color: #ffffff; }
+.pros-picker-btn[data-status="descartado"].is-active { background: #64748b; border-color: #64748b; color: #ffffff; }
+
+.pros-form-footer {
+    flex-shrink: 0;
+    background: #ffffff;
+    border-top: 1px solid #e2e8f0;
+    display: grid;
+    grid-template-columns: 1fr 1.35fr;
+    gap: 10px;
+    padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+.pros-toast {
+    position: fixed;
+    left: 50%;
+    bottom: 84px;
+    transform: translateX(-50%);
+    z-index: 3500;
+    background: #0f172a;
+    color: #ffffff;
+    padding: 10px 16px;
+    border-radius: 12px;
+    font-size: 13px;
+    font-weight: 700;
+    box-shadow: 0 10px 25px rgba(15, 23, 42, 0.28);
+    max-width: 90vw;
+    text-align: center;
+    animation: prosToastIn 0.2s ease-out;
+}
+
+.pros-toast.is-error {
+    background: #b91c1c;
+}
+
+@keyframes prosToastIn {
+    from { opacity: 0; transform: translate(-50%, 8px); }
+    to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* --- 7. AJUSTES PANTALLAS ESTRECHAS (~360px) --- */
+@media (max-width: 400px) {
+    .pros-main {
+        padding: 0.85rem 0.75rem 100px;
+    }
+    .pros-toolbar {
+        padding: 9px 8px 8px;
+        gap: 7px;
+    }
+    .pros-region-row {
+        gap: 4px;
+    }
+    .pros-region-pill {
+        padding: 0 4px;
+        font-size: 10.5px;
+        gap: 2.5px;
+        letter-spacing: -0.3px;
+    }
+    .pros-region-count {
+        font-size: 9.5px;
+        padding: 1px 4px;
+    }
+    .pros-chip-picker {
+        gap: 4px;
+    }
+    .pros-picker-btn {
+        font-size: 10.5px;
+        padding: 0 2px;
+    }
+}
+
+@media (max-width: 345px) {
+    .pros-region-pill {
+        font-size: 9.5px;
+        gap: 2px;
+    }
+}
+
+/* --- 8. MODO OSCURO (body.dark-mode) --- */
+body.dark-mode .clients-seg-tabs {
+    background: #0f172a;
+    border-color: #334155;
+}
+
+body.dark-mode .clients-seg-btn {
+    color: #94a3b8;
+}
+
+body.dark-mode .clients-seg-btn.is-active {
+    background: #1e293b;
+    color: #f8fafc;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+body.dark-mode .clients-seg-badge {
+    background: rgba(245, 158, 11, 0.2);
+    color: #fcd34d;
+    border-color: rgba(251, 191, 36, 0.35);
+}
+
+body.dark-mode .clients-seg-btn.is-active .clients-seg-badge {
+    background: #f59e0b;
+    color: #0f172a;
+    border-color: #f59e0b;
+}
+
+body.dark-mode .pros-toolbar,
+body.dark-mode .pros-card,
+body.dark-mode .pros-empty-box,
+body.dark-mode .pros-detail-card,
+body.dark-mode .pros-detail-status-bar,
+body.dark-mode .pros-detail-footer,
+body.dark-mode .pros-form-footer {
+    background: #1e293b;
+    border-color: #334155;
+}
+
+body.dark-mode .pros-summary-count,
+body.dark-mode .pros-card-name,
+body.dark-mode .pros-empty-title,
+body.dark-mode .pros-note-text {
+    color: #f1f5f9;
+}
+
+body.dark-mode .pros-summary-sub,
+body.dark-mode .pros-empty-sub,
+body.dark-mode .pros-card-chevron {
+    color: #94a3b8;
+}
+
+body.dark-mode .pros-dist-bar {
+    background: #334155;
+}
+
+body.dark-mode .pros-region-row,
+body.dark-mode .pros-corp-row-wrap {
+    border-top-color: #334155;
+}
+
+body.dark-mode .pros-btn-sync {
+    background: #0f172a;
+    border-color: #334155;
+    color: #cbd5e1;
+}
+
+body.dark-mode .pros-btn-sync.has-pending {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(251, 191, 36, 0.4);
+    color: #fcd34d;
+}
+
+body.dark-mode .pros-sync-dot {
+    border-color: #1e293b;
+}
+
+body.dark-mode .pros-region-pill[data-region="ASTURIAS"] {
+    background: rgba(37, 99, 235, 0.16);
+    border-color: rgba(96, 165, 250, 0.35);
+    color: #93c5fd;
+}
+body.dark-mode .pros-region-pill[data-region="CANTABRIA"] {
+    background: rgba(239, 68, 68, 0.16);
+    border-color: rgba(248, 113, 113, 0.35);
+    color: #fca5a5;
+}
+body.dark-mode .pros-region-pill[data-region="LEON"] {
+    background: rgba(147, 51, 234, 0.16);
+    border-color: rgba(192, 132, 252, 0.35);
+    color: #d8b4fe;
+}
+body.dark-mode .pros-region-pill[data-region="GALICIA"] {
+    background: rgba(8, 145, 178, 0.16);
+    border-color: rgba(34, 211, 238, 0.35);
+    color: #67e8f9;
+}
+
+body.dark-mode .pros-region-count {
+    background: rgba(15, 23, 42, 0.55);
+    color: inherit;
+}
+
+body.dark-mode .pros-region-pill.is-active {
+    color: #ffffff;
+}
+body.dark-mode .pros-region-pill.is-active .pros-region-count {
+    background: rgba(255, 255, 255, 0.25);
+    color: #ffffff;
+}
+
+body.dark-mode .pros-pending-banner {
+    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(251, 191, 36, 0.35);
+}
+
+body.dark-mode .pros-pending-info {
+    color: #fde68a;
+}
+
+body.dark-mode .pros-status-pill {
+    background: #1e293b;
+    border-color: #334155;
+    color: #cbd5e1;
+}
+
+body.dark-mode .pros-status-pill-count {
+    background: #0f172a;
+    color: #cbd5e1;
+}
+
+body.dark-mode .pros-status-pill.is-active {
+    color: #ffffff;
+}
+
+body.dark-mode .pros-status-pill[data-status=""].is-active {
+    background: #38bdf8;
+    color: #0f172a;
+}
+
+body.dark-mode .pros-status-pill.is-active .pros-status-pill-count {
+    background: rgba(255, 255, 255, 0.24);
+    color: inherit;
+}
+
+body.dark-mode .pros-chip-region-ASTURIAS { background: rgba(37, 99, 235, 0.2); color: #93c5fd; border-color: rgba(96, 165, 250, 0.35); }
+body.dark-mode .pros-chip-region-CANTABRIA { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border-color: rgba(248, 113, 113, 0.35); }
+body.dark-mode .pros-chip-region-LEON { background: rgba(147, 51, 234, 0.2); color: #d8b4fe; border-color: rgba(192, 132, 252, 0.35); }
+body.dark-mode .pros-chip-region-GALICIA { background: rgba(8, 145, 178, 0.2); color: #67e8f9; border-color: rgba(34, 211, 238, 0.35); }
+
+body.dark-mode .pros-chip-status-nuevo { background: rgba(2, 132, 199, 0.2); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
+body.dark-mode .pros-chip-status-visitado { background: rgba(124, 58, 237, 0.2); color: #c4b5fd; border-color: rgba(167, 139, 250, 0.35); }
+body.dark-mode .pros-chip-status-interesado { background: rgba(5, 150, 105, 0.2); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.35); }
+body.dark-mode .pros-chip-status-descartado { background: #334155; color: #cbd5e1; border-color: #475569; }
+
+body.dark-mode .pros-chip-contact {
+    background: #0f172a;
+    color: #cbd5e1;
+    border-color: #334155;
+}
+
+body.dark-mode .pros-chip-visit {
+    background: rgba(2, 132, 199, 0.18);
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.35);
+}
+
+body.dark-mode .pros-chip-visit.is-today {
+    background: rgba(245, 158, 11, 0.2);
+    color: #fcd34d;
+    border-color: rgba(251, 191, 36, 0.4);
+}
+
+body.dark-mode .pros-chip-visit.is-overdue {
+    background: rgba(239, 68, 68, 0.2);
+    color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.4);
+}
+
+body.dark-mode .pros-chip-notes {
+    background: rgba(234, 179, 8, 0.18);
+    color: #fde047;
+    border-color: rgba(250, 204, 21, 0.35);
+}
+
+body.dark-mode .pros-detail-body {
+    background: #0f172a;
+}
+
+body.dark-mode .pros-detail-card .cd-info-value,
+body.dark-mode .pros-detail-card .pro-section-title,
+body.dark-mode .pros-detail-card .pro-field-label {
+    color: #e2e8f0;
+}
+
+body.dark-mode .pros-detail-card .cd-info-label {
+    color: #94a3b8;
+}
+
+body.dark-mode .pros-detail-card .pro-clean-input,
+body.dark-mode .pros-detail-card .cd-visit-date-input,
+body.dark-mode .pros-detail-card .cd-visit-offset-btn {
+    background: #0f172a;
+    border-color: #334155;
+    color: #f1f5f9;
+}
+
+body.dark-mode .pros-quick-status-btn,
+body.dark-mode .pros-picker-btn {
+    background: #0f172a;
+    border-color: #334155;
+    color: #cbd5e1;
+}
+
+body.dark-mode .pros-note-composer,
+body.dark-mode .pros-note-item {
+    background: #0f172a;
+    border-color: #334155;
+}
+
+body.dark-mode .pros-note-composer textarea {
+    color: #f1f5f9;
+}
+
+body.dark-mode .pros-alert-status {
+    background: rgba(2, 132, 199, 0.18);
+    border-color: rgba(56, 189, 248, 0.35);
+    color: #7dd3fc;
+}
+
+body.dark-mode .pros-alert-status.is-today {
+    background: rgba(245, 158, 11, 0.18);
+    border-color: rgba(251, 191, 36, 0.38);
+    color: #fde68a;
+}
+
+body.dark-mode .pros-alert-status.is-overdue {
+    background: rgba(239, 68, 68, 0.18);
+    border-color: rgba(248, 113, 113, 0.38);
+    color: #fca5a5;
+}
+
+body.dark-mode .pros-footer-edit {
+    background: rgba(2, 132, 199, 0.22);
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.4);
+}
+
+body.dark-mode .pros-footer-delete {
+    background: rgba(239, 68, 68, 0.18);
+    color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.4);
+}
+
+body.dark-mode .pros-toast {
+    background: #f8fafc;
+    color: #0f172a;
+}
+
+body.dark-mode .pros-toast.is-error {
+    background: #ef4444;
+    color: #ffffff;
+}
+
+body.dark-mode #newProspectModal .pro-modal-body {
+    background: #0f172a;
+}
+
+body.dark-mode #newProspectModal .pro-section-card {
+    background: #1e293b;
+    border-color: #334155;
+}
+
+body.dark-mode #newProspectModal .pro-clean-input,
+body.dark-mode #newProspectModal .pro-notes-textarea {
+    background: #0f172a;
+    border-color: #334155;
+    color: #f1f5f9;
+}
+
+body.dark-mode #newProspectModal .pro-section-title,
+body.dark-mode #newProspectModal .pro-field-label {
+    color: #cbd5e1;
+}
