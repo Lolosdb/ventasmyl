@@ -174,6 +174,9 @@ function _buildPedidosListContentHtml(ordersList, limit = null) {
 }
 
 async function renderPedidos(isBack = false) {
+    if (!isBack) {
+        window.currentPedidosStatusFilter = 'all';
+    }
     if (typeof updateHistoryState === 'function') updateHistoryState('pedidos', isBack);
     const app = document.getElementById('app');
     const headerHtml = getCommonHeaderHtml('Pedidos', {
@@ -211,13 +214,16 @@ async function renderPedidos(isBack = false) {
         }
     });
 
+    const activeStatus = window.currentPedidosStatusFilter || 'all';
+    const hasActiveStatus = activeStatus === 'almacen' || activeStatus === 'tampo';
+
     let contentHtml = '<main class="pedidos-view-main">';
 
-    // Parte fija superior: 1) Resumen siempre visible (Almacén y Falta Tampo) -> 2) Buscador -> 3) Cabecera del listado
+    // Parte fija superior: 1) Resumen siempre visible e interactivo (Almacén y Falta Tampo) -> 2) Buscador -> 3) Cabecera del listado
     contentHtml += `
         <div class="pedidos-fixed-controls">
-            <div class="pedidos-summary-grid">
-                <div class="pedidos-kpi-card is-almacen">
+            <div class="pedidos-summary-grid ${hasActiveStatus ? 'has-filter' : ''}">
+                <button type="button" class="pedidos-kpi-card is-almacen ${activeStatus === 'almacen' ? 'is-active' : ''}" data-status-filter="almacen" aria-pressed="${activeStatus === 'almacen' ? 'true' : 'false'}" onclick="setPedidosStatusFilter('almacen')" title="Filtrar pedidos en Almacén">
                     <div class="pedidos-kpi-top">
                         <span class="pedidos-kpi-label">
                             <span class="pedidos-status-dot"></span>
@@ -226,8 +232,8 @@ async function renderPedidos(isBack = false) {
                         <span class="pedidos-kpi-count">${countAlmacen} ${countAlmacen === 1 ? 'ped.' : 'peds.'}</span>
                     </div>
                     <div class="pedidos-kpi-amount">${formatCurrency(Math.round(sumAlmacen))}</div>
-                </div>
-                <div class="pedidos-kpi-card is-tampo">
+                </button>
+                <button type="button" class="pedidos-kpi-card is-tampo ${activeStatus === 'tampo' ? 'is-active' : ''}" data-status-filter="tampo" aria-pressed="${activeStatus === 'tampo' ? 'true' : 'false'}" onclick="setPedidosStatusFilter('tampo')" title="Filtrar pedidos con Falta Tampo">
                     <div class="pedidos-kpi-top">
                         <span class="pedidos-kpi-label">
                             <span class="pedidos-status-dot"></span>
@@ -236,7 +242,7 @@ async function renderPedidos(isBack = false) {
                         <span class="pedidos-kpi-count">${countTampo} ${countTampo === 1 ? 'ped.' : 'peds.'}</span>
                     </div>
                     <div class="pedidos-kpi-amount">${formatCurrency(Math.round(sumTampo))}</div>
-                </div>
+                </button>
             </div>
 
             <div class="pedidos-search-wrap">
@@ -255,7 +261,7 @@ async function renderPedidos(isBack = false) {
             </div>
 
             <div class="pedidos-table-header">
-                <div>Nº · TIENDA / FECHA (${sortedOrders.length})</div>
+                <div id="pedidosTableHeaderCount">Nº · TIENDA / FECHA (${sortedOrders.length})</div>
                 <div style="text-align: right;">IMPORTE</div>
             </div>
         </div>
@@ -282,6 +288,9 @@ async function renderPedidos(isBack = false) {
     contentHtml += '</main>';
     contentHtml += renderBottomNav('pedidos');
     app.innerHTML = headerHtml + contentHtml; if(window.restoreScroll) window.restoreScroll();
+    if (hasActiveStatus) {
+        filterPedidos();
+    }
     
     if (window.activeCurrentNav) window.activeCurrentNav('pedidos');
 }
@@ -294,32 +303,68 @@ function loadMorePedidos() {
     }
 }
 
-function setPedidosStatusFilter() {
-    // Mantenido por compatibilidad: la lista completa se muestra siempre sin filtros de estado
+function setPedidosStatusFilter(status = 'all') {
+    const normalized = (status === 'almacen' || status === 'tampo') ? status : 'all';
+    const current = window.currentPedidosStatusFilter || 'all';
+    // Pulsar de nuevo la pastilla activa vuelve a mostrar todos los pedidos
+    const next = (normalized !== 'all' && current === normalized) ? 'all' : normalized;
+    window.currentPedidosStatusFilter = next;
+
+    const hasFilter = next === 'almacen' || next === 'tampo';
+    const gridEl = document.querySelector('.pedidos-summary-grid');
+    if (gridEl) gridEl.classList.toggle('has-filter', hasFilter);
+
+    document.querySelectorAll('.pedidos-kpi-card[data-status-filter]').forEach(btn => {
+        const isActive = btn.getAttribute('data-status-filter') === next;
+        btn.classList.toggle('is-active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
+
+    const listEl = document.getElementById('pedidosList');
+    if (listEl) listEl.scrollTop = 0;
+
     filterPedidos();
+}
+
+function _matchesPedidosStatusFilter(order, statusFilter) {
+    if (!statusFilter || statusFilter === 'all') return true;
+    if (!order) return false;
+    if (statusFilter === 'almacen') {
+        return !order.facturadoTodo && !order.noTampo;
+    }
+    if (statusFilter === 'tampo') {
+        return !order.facturadoTodo && Boolean(order.noTampo);
+    }
+    return true;
 }
 
 function filterPedidos() {
     const input = document.getElementById('searchPedidosInput');
     const filter = normalizePedidosSearch(input ? input.value : '');
+    const statusFilter = window.currentPedidosStatusFilter || 'all';
+    const hasStatusFilter = statusFilter === 'almacen' || statusFilter === 'tampo';
     
     // Usar utilidad global para el botón X
     toggleClearSearch('searchPedidosInput', 'clearPedidosSearchBtn');
 
     const listEl = document.getElementById('pedidosList');
     const summaryBar = document.getElementById('pedidosFilterSummaryBar');
+    const headerCountEl = document.getElementById('pedidosTableHeaderCount');
 
-    if (!filter) {
+    if (!filter && !hasStatusFilter) {
         if (listEl) {
             listEl.innerHTML = _allSortedPedidos.length === 0
                 ? '<div class="text-center p-8 text-gray-400">No hay pedidos registrados</div>'
                 : _buildPedidosListContentHtml(_allSortedPedidos, _pedidosVisibleLimit);
         }
         if (summaryBar) summaryBar.style.display = 'none';
+        if (headerCountEl) headerCountEl.textContent = `Nº · TIENDA / FECHA (${_allSortedPedidos.length})`;
         return;
     }
 
     const matching = _allSortedPedidos.filter(order => {
+        if (!_matchesPedidosStatusFilter(order, statusFilter)) return false;
+        if (!filter) return true;
         const shortDate = formatPedidoShortDate(order.dateISO || order.date) || '--/--/--';
         const cleanComment = String(order.comments || '').trim();
         const rawAmount = Math.round(parseFloat(order.amount) || 0);
@@ -342,18 +387,49 @@ function filterPedidos() {
     });
 
     if (listEl) {
-        listEl.innerHTML = _buildPedidosListContentHtml(matching, null);
+        if (matching.length === 0 && hasStatusFilter && !filter) {
+            const emptyLabel = statusFilter === 'almacen' ? 'Almacén' : 'Falta Tampo';
+            listEl.innerHTML = `<div class="text-center p-8 text-gray-400">No hay pedidos en ${emptyLabel}</div>`;
+        } else {
+            listEl.innerHTML = _buildPedidosListContentHtml(matching, null);
+        }
     }
 
     const visibleCount = matching.length;
-    const visibleAmount = matching.reduce((acc, o) => acc + Math.round(parseFloat(o.amount) || 0), 0);
+    const visibleAmount = matching.reduce((acc, o) => {
+        if (statusFilter === 'tampo') return acc + getOrderPendingTampoAmount(o);
+        return acc + (parseFloat(o.amount) || 0);
+    }, 0);
+
+    if (headerCountEl) {
+        headerCountEl.textContent = `Nº · TIENDA / FECHA (${visibleCount}/${_allSortedPedidos.length})`;
+    }
 
     if (summaryBar) {
         summaryBar.style.display = 'flex';
-        summaryBar.innerHTML = `
-            <span>Resultados: <strong>${visibleCount}</strong></span>
-            <span>Total: <strong style="color: #0284c7;">${formatCurrency(Math.round(visibleAmount))}</strong></span>
-        `;
+        const statusTone = statusFilter === 'almacen' ? 'is-almacen' : (statusFilter === 'tampo' ? 'is-tampo' : '');
+        summaryBar.className = `pedidos-filter-summary-bar ${statusTone}`.trim();
+
+        if (hasStatusFilter) {
+            const label = statusFilter === 'almacen' ? 'Almacén' : 'Falta Tampo';
+            const totalLabel = statusFilter === 'tampo' ? 'Pendiente' : 'Total';
+            summaryBar.innerHTML = `
+                <div class="pedidos-filter-summary-info">
+                    <span>${label}: <strong>${visibleCount}</strong></span>
+                    <span class="pedidos-filter-summary-sep">·</span>
+                    <span>${totalLabel}: <strong>${formatCurrency(Math.round(visibleAmount))}</strong></span>
+                </div>
+                <button type="button" class="pedidos-clear-filter-btn" onclick="setPedidosStatusFilter('all')">
+                    <span>Ver todos</span>
+                    <span class="material-icons-round">close</span>
+                </button>
+            `;
+        } else {
+            summaryBar.innerHTML = `
+                <span>Resultados: <strong>${visibleCount}</strong></span>
+                <span>Total: <strong style="color: #0284c7;">${formatCurrency(Math.round(visibleAmount))}</strong></span>
+            `;
+        }
     }
 }
 

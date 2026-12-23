@@ -176,3 +176,292 @@
     .metric-card { padding: 10px; }
     .section-title { font-size: 18px; margin-bottom: 8px; }
 }
+
+/* --- TARJETAS INTERACTIVAS EN TOTALES --- */
+.province-card.is-clickable,
+.metric-card.is-clickable {
+    width: 100%;
+    font-family: inherit;
+    cursor: pointer;
+    position: relative;
+    transition: transform 0.14s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.province-card.is-clickable:active,
+.metric-card.is-clickable:active {
+    transform: scale(0.97);
+}
+
+.metric-card.is-clickable {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+.totales-tap-hint {
+    margin-top: 4px;
+    font-size: 10px;
+    font-weight: 800;
+    color: #64748b;
+    letter-spacing: 0.2px;
+    text-transform: uppercase;
+    opacity: 0.85;
+}
+
+/* --- SUBVISTA DE DESGLOSE DE TOTALES --- */
+.totales-detail-main {
+    background-color: var(--bg-app, #f1f5f9);
+    padding: 0 0 100px 0;
+    min-height: calc(100dvh - 144px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+}
+
+.totales-detail-sticky {
+    position: sticky;
+    top: 0;
+    z-index: 15;
+    background-color: var(--bg-app, #f1f5f9);
+    padding: 10px 12px 10px;
+    border-bottom: 1px solid var(--border-color, #e2e8f0);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.totales-detail-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.totales-back-btn {
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1.5px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    -webkit-tap-highlight-color: transparent;
+}
+
+.totales-back-btn .material-icons-round {
+    font-size: 18px;
+}
+
+.totales-back-btn:active {
+    transform: scale(0.96);
+}
+
+.totales-detail-badge {
+    font-size: 13px;
+    font-weight: 900;
+    padding: 7px 12px;
+    border-radius: 999px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.totales-detail-badge.is-blue { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+.totales-detail-badge.is-red { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
+.totales-detail-badge.is-purple { background: #faf5ff; color: #7e22ce; border: 1px solid #e9d5ff; }
+.totales-detail-badge.is-cyan { background: #ecfeff; color: #0e7490; border: 1px solid #a5f3fc; }
+.totales-detail-badge.is-green { background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
+.totales-detail-badge.is-orange { background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; }
+
+.totales-detail-summary {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #334155;
+    padding: 0 2px;
+}
+
+.totales-detail-search {
+    margin-bottom: 0 !important;
+}
+
+.totales-detail-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px 16px;
+}
+
+.totales-detail-item {
+    width: 100%;
+    text-align: left;
+    font-family: inherit;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 11px 13px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.035);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.12s ease;
+}
+
+.totales-detail-item:active {
+    transform: scale(0.985);
+}
+
+.totales-detail-item.is-static {
+    cursor: default;
+    opacity: 0.9;
+}
+
+.totales-detail-item.is-servido { border-left: 4px solid #16a34a; }
+.totales-detail-item.is-tampo { border-left: 4px solid #2563eb; }
+.totales-detail-item.is-almacen { border-left: 4px solid #f59e0b; }
+
+.totales-rank-pill {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
+    color: #c2410c;
+    font-size: 11.5px;
+    font-weight: 900;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.totales-item-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.totales-item-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.totales-num-pill {
+    font-size: 11px;
+    font-weight: 900;
+    color: #0369a1;
+    background: #e0f2fe;
+    padding: 2px 7px;
+    border-radius: 999px;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.totales-item-name {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: #0f172a;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.totales-item-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #64748b;
+}
+
+.totales-status-chip {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 1.5px 7px;
+    border-radius: 999px;
+}
+
+.totales-status-chip.is-servido { background: #dcfce7; color: #166534; }
+.totales-status-chip.is-tampo { background: #dbeafe; color: #1e40af; }
+.totales-status-chip.is-almacen { background: #fef3c7; color: #92400e; }
+.totales-status-chip.is-green { background: #dcfce7; color: #166534; }
+
+.totales-item-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+.totales-item-amount {
+    font-size: 14px;
+    font-weight: 900;
+    color: #0f172a;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.totales-item-amount.is-green { color: #10b981; }
+.totales-item-amount.is-orange { color: #f97316; }
+
+.totales-item-sub {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #64748b;
+}
+
+.totales-detail-empty {
+    text-align: center;
+    padding: 2rem 1rem;
+    color: #64748b;
+    font-size: 13.5px;
+    font-weight: 700;
+}
+
+/* Modo oscuro */
+body.dark-mode .province-card,
+body.dark-mode .metric-card,
+body.dark-mode .totales-back-btn,
+body.dark-mode .totales-detail-item {
+    background: #1e293b;
+    border-color: #334155;
+    color: #f1f5f9;
+}
+
+body.dark-mode .province-card .province-name,
+body.dark-mode .totales-item-name,
+body.dark-mode .totales-item-amount,
+body.dark-mode .section-title {
+    color: #f1f5f9;
+}
+
+body.dark-mode .totales-detail-summary,
+body.dark-mode .totales-tap-hint,
+body.dark-mode .totales-item-meta,
+body.dark-mode .totales-item-sub {
+    color: #94a3b8;
+}
+
+body.dark-mode .totales-detail-badge.is-blue { background: rgba(37, 99, 235, 0.18); color: #93c5fd; border-color: rgba(96, 165, 250, 0.35); }
+body.dark-mode .totales-detail-badge.is-red { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border-color: rgba(248, 113, 113, 0.35); }
+body.dark-mode .totales-detail-badge.is-purple { background: rgba(147, 51, 234, 0.18); color: #d8b4fe; border-color: rgba(192, 132, 252, 0.35); }
+body.dark-mode .totales-detail-badge.is-cyan { background: rgba(8, 145, 178, 0.18); color: #67e8f9; border-color: rgba(34, 211, 238, 0.35); }
+body.dark-mode .totales-detail-badge.is-green { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.35); }
+body.dark-mode .totales-detail-badge.is-orange { background: rgba(249, 115, 22, 0.18); color: #fdba74; border-color: rgba(251, 146, 60, 0.35); }
+body.dark-mode .totales-rank-pill { background: rgba(249, 115, 22, 0.18); color: #fdba74; border-color: rgba(251, 146, 60, 0.35); }
+body.dark-mode .totales-num-pill { background: rgba(14, 165, 233, 0.2); color: #7dd3fc; }

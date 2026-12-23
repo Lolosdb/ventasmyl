@@ -51,6 +51,7 @@
 }
 
 .pedidos-kpi-card {
+    width: 100%;
     min-width: 0;
     border-radius: 14px;
     padding: 9px 12px;
@@ -60,6 +61,31 @@
     flex-direction: column;
     gap: 4px;
     box-shadow: 0 2px 8px rgba(15, 23, 42, 0.045);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.14s ease, box-shadow 0.16s ease, opacity 0.16s ease, border-color 0.16s ease;
+}
+
+.pedidos-kpi-card:active {
+    transform: scale(0.97);
+}
+
+.pedidos-summary-grid.has-filter .pedidos-kpi-card:not(.is-active) {
+    opacity: 0.62;
+}
+
+.pedidos-kpi-card.is-almacen.is-active {
+    border-color: #d97706;
+    border-left: 4px solid #d97706;
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.24), 0 6px 14px rgba(217, 119, 6, 0.18);
+}
+
+.pedidos-kpi-card.is-tampo.is-active {
+    border-color: #1d4ed8;
+    border-left: 4px solid #1d4ed8;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22), 0 6px 14px rgba(29, 78, 216, 0.18);
 }
 
 .pedidos-kpi-card.is-almacen {
@@ -185,13 +211,82 @@
 .pedidos-filter-summary-bar {
     flex-shrink: 0;
     background: #f0f9ff;
-    padding: 8px 16px;
+    padding: 7px 12px 7px 16px;
     border-bottom: 1px solid #bae6fd;
     font-size: 11.5px;
     font-weight: 800;
     color: #0369a1;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
+}
+
+.pedidos-filter-summary-bar.is-almacen {
+    background: #fffbeb;
+    border-bottom-color: #fde68a;
+    color: #92400e;
+}
+
+.pedidos-filter-summary-bar.is-tampo {
+    background: #eff6ff;
+    border-bottom-color: #bfdbfe;
+    color: #1e40af;
+}
+
+.pedidos-filter-summary-info {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+}
+
+.pedidos-filter-summary-sep {
+    opacity: 0.5;
+}
+
+.pedidos-clear-filter-btn {
+    min-height: 30px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+    background: rgba(255, 255, 255, 0.85);
+    color: inherit;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.pedidos-clear-filter-btn .material-icons-round {
+    font-size: 14px;
+}
+
+.pedidos-clear-filter-btn:active {
+    transform: scale(0.95);
+}
+
+body.dark-mode .pedidos-filter-summary-bar.is-almacen {
+    background: rgba(245, 158, 11, 0.14);
+    border-bottom-color: rgba(251, 191, 36, 0.35);
+    color: #fcd34d;
+}
+
+body.dark-mode .pedidos-filter-summary-bar.is-tampo {
+    background: rgba(37, 99, 235, 0.16);
+    border-bottom-color: rgba(96, 165, 250, 0.35);
+    color: #93c5fd;
+}
+
+body.dark-mode .pedidos-clear-filter-btn {
+    background: rgba(15, 23, 42, 0.55);
 }
 
 .pedidos-list {

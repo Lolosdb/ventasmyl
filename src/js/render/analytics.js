@@ -98,10 +98,36 @@ async function renderTotales(isBack = false) {
     const totalPedidosAmount = relevantOrders.reduce((sum, o) => {
         return sum + (parseFloat(o.amount !== undefined ? o.amount : o["Importe"]) || 0);
     }, 0);
-    const clientsWithPurchaseCount = new Set(relevantOrders.map(o => {
+    const clientsWithPurchaseMap = new Map();
+    relevantOrders.forEach(o => {
         const c = dataManager.resolveClientForOrder(o, lookup);
-        return c ? `code_${c.code}` : `shop_${normalizeTextKey(o.shop || o["Cliente"])}`;
-    })).size;
+        const key = c ? `code_${c.code}` : `shop_${normalizeTextKey(o.shop || o["Cliente"])}`;
+        const amt = parseFloat(o.amount !== undefined ? o.amount : o["Importe"]) || 0;
+        const rawDate = o.dateISO || o.date || '';
+        const dObj = _parseAnalyticsLocalDate(rawDate);
+        const dTime = dObj ? dObj.getTime() : 0;
+        if (!clientsWithPurchaseMap.has(key)) {
+            clientsWithPurchaseMap.set(key, {
+                code: c ? String(c.code || '') : '',
+                name: c ? (c.name || o.shop || o["Cliente"] || 'Cliente') : (o.shop || o["Cliente"] || 'Cliente'),
+                location: c ? (c.location || '') : '',
+                province: c ? (c.province || '') : '',
+                amount: 0,
+                orders: 0,
+                lastDateISO: rawDate,
+                lastTime: dTime
+            });
+        }
+        const entry = clientsWithPurchaseMap.get(key);
+        entry.amount += amt;
+        entry.orders++;
+        if (dTime >= entry.lastTime) {
+            entry.lastTime = dTime;
+            entry.lastDateISO = rawDate;
+        }
+    });
+    const clientsWithPurchaseList = Array.from(clientsWithPurchaseMap.values()).sort((a, b) => b.amount - a.amount);
+    const clientsWithPurchaseCount = clientsWithPurchaseList.length;
     const averageOrderAmount = totalPedidosCount > 0 ? (totalPedidosAmount / totalPedidosCount) : 0;
     
     // Clientes Nuevos
@@ -111,6 +137,7 @@ async function renderTotales(isBack = false) {
     const PLACEHOLDER_NAMES = ['CLIENTE ERROR LOLO ASTURIAS', 'CLIENTE ERROR', 'ERROR CLIENTE'];
     let newClientsCount = 0;
     const countedNewShops = new Set();
+    const newClientsMap = new Map();
     ordersThisYear.forEach(o => {
         const isNew = o.persistedIsNewClient || o["Nuevo Cliente?"] === "SI";
         const shopName = (o.shop || o["Cliente"] || '').trim().toUpperCase();
@@ -119,16 +146,43 @@ async function renderTotales(isBack = false) {
         const dedupeKey = PLACEHOLDER_NAMES.includes(shopName)
             ? `__placeholder__${o.id}`
             : (c ? `code_${c.code}` : normalizeTextKey(shopName));
+        const amt = parseFloat(o.amount !== undefined ? o.amount : o["Importe"]) || 0;
+        const rawDate = o.dateISO || o.date || '';
+        const dObj = _parseAnalyticsLocalDate(rawDate);
+        const dTime = dObj ? dObj.getTime() : 0;
         if (!countedNewShops.has(dedupeKey)) {
             newClientsCount++;
             countedNewShops.add(dedupeKey);
+            newClientsMap.set(dedupeKey, {
+                code: c ? String(c.code || '') : '',
+                name: c ? (c.name || o.shop || o["Cliente"] || 'Cliente') : (o.shop || o["Cliente"] || 'Cliente'),
+                location: c ? (c.location || '') : '',
+                province: c ? (c.province || '') : '',
+                firstDateISO: rawDate,
+                firstTime: dTime,
+                amount: amt,
+                orders: amt > 0 ? 1 : 0
+            });
+        } else {
+            const existing = newClientsMap.get(dedupeKey);
+            if (existing) {
+                existing.amount += amt;
+                if (amt > 0) existing.orders++;
+                if (dTime && (!existing.firstTime || dTime < existing.firstTime)) {
+                    existing.firstTime = dTime;
+                    existing.firstDateISO = rawDate;
+                }
+            }
         }
     });
+    const newClientsList = Array.from(newClientsMap.values()).sort((a, b) =>
+        String(a.name || '').localeCompare(String(b.name || ''), 'es', { sensitivity: 'base' })
+    );
 
     // Por Provincias
     const PROVINCES = ['ASTURIAS', 'CANTABRIA', 'LEÓN', 'GALICIA'];
     const statsProv = {};
-    PROVINCES.forEach(p => statsProv[p] = { amount: 0, orders: 0 });
+    PROVINCES.forEach(p => statsProv[p] = { amount: 0, orders: 0, ordersList: [] });
 
     ordersThisYear.forEach(o => {
         const c = dataManager.resolveClientForOrder(o, lookup);
@@ -153,10 +207,24 @@ async function renderTotales(isBack = false) {
                 statsProv[p].amount += amt;
                 if (amt > 0) {
                     statsProv[p].orders++;
+                    statsProv[p].ordersList.push({
+                        order: o,
+                        client: c,
+                        amount: amt
+                    });
                 }
             }
         }
     });
+
+    // Guardar snapshot en memoria para abrir desgloses al instante y con cifras idénticas
+    window._totalesDrilldownCache = {
+        year: currentYear,
+        provinces: statsProv,
+        newClients: newClientsList,
+        clientsWithPurchase: clientsWithPurchaseList,
+        totalPedidosAmount
+    };
 
     let contentHtml = '<main class="totales-main" style="padding: 1rem 1.5rem; padding-bottom: 100px;">';
     
@@ -187,7 +255,7 @@ async function renderTotales(isBack = false) {
         </div>
     `;
 
-    // Grid Provincias (Grid 2x2)
+    // Grid Provincias (Grid 2x2) - Tarjetas interactivas
     contentHtml += '<div class="grid grid-cols-2 gap-2 mb-4">';
     PROVINCES.forEach(p => {
         let colorClass = '';
@@ -197,11 +265,12 @@ async function renderTotales(isBack = false) {
         if (p === 'GALICIA') colorClass = 'val-cyan';
 
         contentHtml += `
-            <div class="card glass p-3 shadow-sm border border-slate-100 province-card">
+            <button type="button" class="card glass p-3 shadow-sm border border-slate-100 province-card is-clickable" data-province="${_escapeAnalyticsHtml(p)}" onclick="openTotalesProvinceOrders(this.dataset.province)" title="Ver pedidos de ${_escapeAnalyticsHtml(p)}">
                 <p class="province-name">${p}</p>
                 <h3 class="province-amount ${colorClass}">${formatCurrency(Math.round(statsProv[p].amount))}</h3>
                 <p class="province-orders">${statsProv[p].orders} pedidos</p>
-            </div>
+                <span class="totales-tap-hint">Ver pedidos</span>
+            </button>
         `;
     });
     contentHtml += '</div>';
@@ -210,14 +279,16 @@ async function renderTotales(isBack = false) {
     contentHtml += '<h2 class="section-title">Estadísticas Generales</h2>';
     contentHtml += `
         <div class="grid grid-cols-2 gap-2 mb-4">
-            <div class="metric-card">
+            <button type="button" class="metric-card is-clickable" onclick="openTotalesNewClients()" title="Ver clientes nuevos de ${currentYear}">
                 <p class="metric-label">CLIENTES NUEVOS</p>
                 <p class="metric-value-line text-green-value">${newClientsCount} <span class="unit">clientes</span></p>
-            </div>
-            <div class="metric-card">
+                <span class="totales-tap-hint">Ver listado</span>
+            </button>
+            <button type="button" class="metric-card is-clickable" onclick="openTotalesActiveClients()" title="Ver clientes con compra en ${currentYear}">
                 <p class="metric-label">CLIENTES CON COMPRA</p>
                 <p class="metric-value-line text-orange-value">${clientsWithPurchaseCount} <span class="unit">clientes</span></p>
-            </div>
+                <span class="totales-tap-hint">Ver listado</span>
+            </button>
             <div class="metric-card">
                 <p class="metric-label">TOTAL PEDIDOS (${currentYear})</p>
                 <p class="metric-value-line text-blue-value">${totalPedidosCount} <span class="unit">pedidos</span></p>
@@ -232,6 +303,258 @@ async function renderTotales(isBack = false) {
     contentHtml += '</main>';
     contentHtml += renderBottomNav('totales');
     app.innerHTML = headerHtml + contentHtml; if(window.restoreScroll) window.restoreScroll();
+}
+
+function _formatTotalesShortDate(rawVal) {
+    const d = _parseAnalyticsLocalDate(rawVal);
+    if (!d) return '--/--/--';
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`;
+}
+
+function _getTotalesProvinceTone(province) {
+    if (province === 'ASTURIAS') return 'is-blue';
+    if (province === 'CANTABRIA') return 'is-red';
+    if (province === 'LEÓN') return 'is-purple';
+    if (province === 'GALICIA') return 'is-cyan';
+    return 'is-blue';
+}
+
+function _ensureTotalesDetailStylesAndHeader(title, summaryLeft, summaryRight, placeholder, toneClass) {
+    const headerHtml = getCommonHeaderHtml(title, {
+        showBack: true,
+        backFn: 'renderTotales(true)'
+    });
+    return `
+        ${headerHtml}
+        <main class="totales-detail-main view-enter">
+            <div class="totales-detail-sticky">
+                <div class="totales-detail-top-row">
+                    <button type="button" class="totales-back-btn" onclick="renderTotales(true)">
+                        <span class="material-icons-round">arrow_back</span>
+                        <span>Volver a Totales</span>
+                    </button>
+                    <span class="totales-detail-badge ${toneClass}">${_escapeAnalyticsHtml(summaryRight)}</span>
+                </div>
+                <div class="totales-detail-summary ${toneClass}">
+                    <span>${summaryLeft}</span>
+                </div>
+                <div class="pro-search-bar totales-detail-search">
+                    <span class="material-icons-round pro-search-icon">search</span>
+                    <input type="text" id="totalesDetailSearchInput" class="pro-search-input" placeholder="${_escapeAnalyticsHtml(placeholder)}" oninput="filterTotalesDetailList(this.value)" onkeydown="if(event.key==='Enter') this.blur()">
+                    <div class="pro-search-actions">
+                        <button type="button" id="clearTotalesDetailSearchBtn" class="pro-search-clear-btn" style="display: none;" onclick="clearTotalesDetailSearch()" title="Borrar búsqueda">
+                            <span class="material-icons-round">close</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div id="totalesDetailList" class="totales-detail-list">
+    `;
+}
+
+async function _ensureTotalesCache() {
+    if (!window._totalesDrilldownCache) {
+        await renderTotales(true);
+    }
+    return window._totalesDrilldownCache;
+}
+
+async function openTotalesProvinceOrders(province) {
+    const cache = await _ensureTotalesCache();
+    const provData = cache?.provinces?.[province];
+    if (!provData) return renderTotales(true);
+
+    const year = cache.year || new Date().getFullYear();
+    const toneClass = _getTotalesProvinceTone(province);
+    const items = (provData.ordersList || []).slice().sort((a, b) => {
+        const yA = parseInt(String(a.order.id || '').split('-')[0], 10) || 0;
+        const yB = parseInt(String(b.order.id || '').split('-')[0], 10) || 0;
+        if (yB !== yA) return yB - yA;
+        return (b.order.displayId || 0) - (a.order.displayId || 0);
+    });
+
+    if (typeof updateHistoryState === 'function') updateHistoryState('totales_detail', false);
+    if (typeof window.injectPedidoModals === 'function') window.injectPedidoModals();
+
+    const app = document.getElementById('app');
+    let html = _ensureTotalesDetailStylesAndHeader(
+        `${province} · ${year}`,
+        `<strong>${provData.orders}</strong> ${provData.orders === 1 ? 'pedido' : 'pedidos'} en ${year}`,
+        formatCurrency(Math.round(provData.amount)),
+        'Buscar tienda, población o nº pedido...',
+        toneClass
+    );
+
+    if (items.length === 0) {
+        html += `<div class="totales-detail-empty">No hay pedidos registrados en ${_escapeAnalyticsHtml(province)} en ${year}</div>`;
+    } else {
+        html += items.map(({ order, client, amount }) => {
+            const shortDate = _formatTotalesShortDate(order.dateISO || order.date);
+            const loc = client?.location ? String(client.location).trim() : '';
+            const shop = client?.name || order.shop || order["Cliente"] || 'Cliente';
+            let statusCls = 'is-almacen';
+            let statusText = 'Almacén';
+            if (order.facturadoTodo) {
+                statusCls = 'is-servido';
+                statusText = 'Facturado';
+            } else if (order.noTampo) {
+                statusCls = 'is-tampo';
+                statusText = 'Falta Tampo';
+            }
+            const searchKey = normalizeTextKey(`${order.displayId || ''} ${shop} ${loc} ${shortDate} ${statusText} ${Math.round(amount)}`);
+            const orderIdAttr = _escapeAnalyticsHtml(String(order.id ?? ''));
+            return `
+                <button type="button" class="totales-detail-item ${statusCls}" data-search="${_escapeAnalyticsHtml(searchKey)}" data-order-id="${orderIdAttr}" onclick="if(typeof window.openEditOrderModal==='function') window.openEditOrderModal(this.dataset.orderId)">
+                    <div class="totales-item-main">
+                        <div class="totales-item-top">
+                            <span class="totales-num-pill">${_escapeAnalyticsHtml(String(order.displayId || '—'))}</span>
+                            <span class="totales-item-name">${_escapeAnalyticsHtml(shop)}</span>
+                        </div>
+                        <div class="totales-item-meta">
+                            <span>${shortDate}</span>
+                            ${loc ? `<span>· ${_escapeAnalyticsHtml(loc)}</span>` : ''}
+                            <span class="totales-status-chip ${statusCls}">${statusText}</span>
+                        </div>
+                    </div>
+                    <div class="totales-item-right">
+                        <span class="totales-item-amount">${formatCurrency(Math.round(amount))}</span>
+                    </div>
+                </button>
+            `;
+        }).join('');
+    }
+
+    html += `</div></main>${renderBottomNav('totales')}`;
+    app.innerHTML = html;
+    app.scrollTop = 0;
+    if (window.activeCurrentNav) window.activeCurrentNav('totales');
+}
+
+async function openTotalesNewClients() {
+    const cache = await _ensureTotalesCache();
+    const list = cache?.newClients || [];
+    const year = cache?.year || new Date().getFullYear();
+    const totalAmt = list.reduce((s, c) => s + (parseFloat(c.amount) || 0), 0);
+
+    if (typeof updateHistoryState === 'function') updateHistoryState('totales_detail', false);
+    if (typeof window.injectClientModals === 'function') window.injectClientModals();
+
+    const app = document.getElementById('app');
+    let html = _ensureTotalesDetailStylesAndHeader(
+        `Clientes Nuevos · ${year}`,
+        `<strong>${list.length}</strong> ${list.length === 1 ? 'cliente nuevo' : 'clientes nuevos'} en ${year}`,
+        formatCurrency(Math.round(totalAmt)),
+        'Buscar cliente o población...',
+        'is-green'
+    );
+
+    if (list.length === 0) {
+        html += `<div class="totales-detail-empty">Aún no hay clientes nuevos registrados en ${year}</div>`;
+    } else {
+        html += list.map(c => {
+            const firstDate = c.firstDateISO ? _formatTotalesShortDate(c.firstDateISO) : '';
+            const searchKey = normalizeTextKey(`${c.name} ${c.location} ${c.province} ${c.code}`);
+            const codeAttr = _escapeAnalyticsHtml(c.code || '');
+            const hasCode = Boolean(c.code);
+            return `
+                <button type="button" class="totales-detail-item ${hasCode ? '' : 'is-static'}" data-search="${_escapeAnalyticsHtml(searchKey)}" data-client-code="${codeAttr}" ${hasCode ? `onclick="if(typeof window.openClientDetailModal==='function') window.openClientDetailModal(this.dataset.clientCode)"` : 'disabled'}>
+                    <div class="totales-item-main">
+                        <div class="totales-item-top">
+                            <span class="totales-item-name">${_escapeAnalyticsHtml(c.name)}</span>
+                        </div>
+                        <div class="totales-item-meta">
+                            ${c.location ? `<span>${_escapeAnalyticsHtml(c.location)}</span>` : ''}
+                            ${firstDate && firstDate !== '--/--/--' ? `<span>· Alta ${firstDate}</span>` : ''}
+                            <span class="totales-status-chip is-green">Nuevo</span>
+                        </div>
+                    </div>
+                    <div class="totales-item-right">
+                        <span class="totales-item-amount is-green">${formatCurrency(Math.round(c.amount || 0))}</span>
+                        <span class="totales-item-sub">${c.orders || 0} ${c.orders === 1 ? 'ped.' : 'peds.'}</span>
+                    </div>
+                </button>
+            `;
+        }).join('');
+    }
+
+    html += `</div></main>${renderBottomNav('totales')}`;
+    app.innerHTML = html;
+    app.scrollTop = 0;
+    if (window.activeCurrentNav) window.activeCurrentNav('totales');
+}
+
+async function openTotalesActiveClients() {
+    const cache = await _ensureTotalesCache();
+    const list = cache?.clientsWithPurchase || [];
+    const year = cache?.year || new Date().getFullYear();
+    const totalAmt = list.reduce((s, c) => s + (parseFloat(c.amount) || 0), 0);
+
+    if (typeof updateHistoryState === 'function') updateHistoryState('totales_detail', false);
+    if (typeof window.injectClientModals === 'function') window.injectClientModals();
+
+    const app = document.getElementById('app');
+    let html = _ensureTotalesDetailStylesAndHeader(
+        `Clientes con Compra · ${year}`,
+        `<strong>${list.length}</strong> ${list.length === 1 ? 'cliente' : 'clientes'} con compra en ${year}`,
+        formatCurrency(Math.round(totalAmt)),
+        'Buscar cliente o población...',
+        'is-orange'
+    );
+
+    if (list.length === 0) {
+        html += `<div class="totales-detail-empty">No hay clientes con compra en ${year}</div>`;
+    } else {
+        html += list.map((c, idx) => {
+            const lastDate = c.lastDateISO ? _formatTotalesShortDate(c.lastDateISO) : '';
+            const searchKey = normalizeTextKey(`${c.name} ${c.location} ${c.province} ${c.code}`);
+            const codeAttr = _escapeAnalyticsHtml(c.code || '');
+            const hasCode = Boolean(c.code);
+            return `
+                <button type="button" class="totales-detail-item ${hasCode ? '' : 'is-static'}" data-search="${_escapeAnalyticsHtml(searchKey)}" data-client-code="${codeAttr}" ${hasCode ? `onclick="if(typeof window.openClientDetailModal==='function') window.openClientDetailModal(this.dataset.clientCode)"` : 'disabled'}>
+                    <div class="totales-rank-pill">${idx + 1}</div>
+                    <div class="totales-item-main">
+                        <div class="totales-item-top">
+                            <span class="totales-item-name">${_escapeAnalyticsHtml(c.name)}</span>
+                        </div>
+                        <div class="totales-item-meta">
+                            ${c.location ? `<span>${_escapeAnalyticsHtml(c.location)}</span>` : ''}
+                            ${lastDate && lastDate !== '--/--/--' ? `<span>· Últ. ${lastDate}</span>` : ''}
+                        </div>
+                    </div>
+                    <div class="totales-item-right">
+                        <span class="totales-item-amount is-orange">${formatCurrency(Math.round(c.amount || 0))}</span>
+                        <span class="totales-item-sub">${c.orders || 0} ${c.orders === 1 ? 'ped.' : 'peds.'}</span>
+                    </div>
+                </button>
+            `;
+        }).join('');
+    }
+
+    html += `</div></main>${renderBottomNav('totales')}`;
+    app.innerHTML = html;
+    app.scrollTop = 0;
+    if (window.activeCurrentNav) window.activeCurrentNav('totales');
+}
+
+function filterTotalesDetailList(rawQuery = '') {
+    const q = normalizeTextKey(rawQuery);
+    const clearBtn = document.getElementById('clearTotalesDetailSearchBtn');
+    if (clearBtn) clearBtn.style.display = q.length > 0 ? 'inline-flex' : 'none';
+
+    const items = document.querySelectorAll('#totalesDetailList .totales-detail-item');
+    items.forEach(el => {
+        const hay = el.getAttribute('data-search') || '';
+        el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+    });
+}
+
+function clearTotalesDetailSearch() {
+    const input = document.getElementById('totalesDetailSearchInput');
+    if (input) {
+        input.value = '';
+        filterTotalesDetailList('');
+        input.focus();
+    }
 }
 
 // --- ALERTAS ---
@@ -1222,6 +1545,11 @@ function closeRankingModal() {
 
 // Globales
 window.renderTotales = renderTotales;
+window.openTotalesProvinceOrders = openTotalesProvinceOrders;
+window.openTotalesNewClients = openTotalesNewClients;
+window.openTotalesActiveClients = openTotalesActiveClients;
+window.filterTotalesDetailList = filterTotalesDetailList;
+window.clearTotalesDetailSearch = clearTotalesDetailSearch;
 window.renderAlertas = renderAlertas;
 window.renderVentas = renderVentas;
 window.handleSalesUpdate = handleSalesUpdate;

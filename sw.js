@@ -4,8 +4,8 @@
  * y teselas del mapa visitadas para funcionar al 100% sin cobertura móvil.
  */
 
-const CACHE_NAME = 'app-ventas-shell-v10.14';
-const RUNTIME_CACHE = 'app-ventas-runtime-v10.14';
+const CACHE_NAME = 'app-ventas-shell-v10.16';
+const RUNTIME_CACHE = 'app-ventas-runtime-v10.16';
 const MAX_RUNTIME_ENTRIES = 180;
 
 const CORE_ASSETS = [
