@@ -226,7 +226,7 @@ async function renderTotales(isBack = false) {
         totalPedidosAmount
     };
 
-    let contentHtml = '<main class="totales-main" style="padding: 1rem 1.5rem; padding-bottom: 100px;">';
+    let contentHtml = '<main class="totales-main">';
     
     // Titulo Resumen
     contentHtml += '<h2 class="section-title">Resumen de Ventas</h2>';
@@ -256,7 +256,7 @@ async function renderTotales(isBack = false) {
     `;
 
     // Grid Provincias (Grid 2x2) - Tarjetas interactivas
-    contentHtml += '<div class="grid grid-cols-2 gap-2 mb-4">';
+    contentHtml += '<div class="grid grid-cols-2 gap-2 totales-grid-gap">';
     PROVINCES.forEach(p => {
         let colorClass = '';
         if (p === 'ASTURIAS') colorClass = 'val-blue';
@@ -265,11 +265,11 @@ async function renderTotales(isBack = false) {
         if (p === 'GALICIA') colorClass = 'val-cyan';
 
         contentHtml += `
-            <button type="button" class="card glass p-3 shadow-sm border border-slate-100 province-card is-clickable" data-province="${_escapeAnalyticsHtml(p)}" onclick="openTotalesProvinceOrders(this.dataset.province)" title="Ver pedidos de ${_escapeAnalyticsHtml(p)}">
+            <button type="button" class="card glass shadow-sm border border-slate-100 province-card is-clickable" data-province="${_escapeAnalyticsHtml(p)}" onclick="openTotalesProvinceOrders(this.dataset.province)" title="Ver pedidos de ${_escapeAnalyticsHtml(p)}">
+                <span class="material-icons-round totales-card-chev" aria-hidden="true">chevron_right</span>
                 <p class="province-name">${p}</p>
                 <h3 class="province-amount ${colorClass}">${formatCurrency(Math.round(statsProv[p].amount))}</h3>
                 <p class="province-orders">${statsProv[p].orders} pedidos</p>
-                <span class="totales-tap-hint">Ver pedidos</span>
             </button>
         `;
     });
@@ -278,16 +278,16 @@ async function renderTotales(isBack = false) {
     // Sección Estadísticas Generales
     contentHtml += '<h2 class="section-title">Estadísticas Generales</h2>';
     contentHtml += `
-        <div class="grid grid-cols-2 gap-2 mb-4">
+        <div class="grid grid-cols-2 gap-2 totales-grid-gap">
             <button type="button" class="metric-card is-clickable" onclick="openTotalesNewClients()" title="Ver clientes nuevos de ${currentYear}">
+                <span class="material-icons-round totales-card-chev" aria-hidden="true">chevron_right</span>
                 <p class="metric-label">CLIENTES NUEVOS</p>
                 <p class="metric-value-line text-green-value">${newClientsCount} <span class="unit">clientes</span></p>
-                <span class="totales-tap-hint">Ver listado</span>
             </button>
             <button type="button" class="metric-card is-clickable" onclick="openTotalesActiveClients()" title="Ver clientes con compra en ${currentYear}">
+                <span class="material-icons-round totales-card-chev" aria-hidden="true">chevron_right</span>
                 <p class="metric-label">CLIENTES CON COMPRA</p>
                 <p class="metric-value-line text-orange-value">${clientsWithPurchaseCount} <span class="unit">clientes</span></p>
-                <span class="totales-tap-hint">Ver listado</span>
             </button>
             <div class="metric-card">
                 <p class="metric-label">TOTAL PEDIDOS (${currentYear})</p>
@@ -378,7 +378,7 @@ async function openTotalesProvinceOrders(province) {
 
     const app = document.getElementById('app');
     let html = _ensureTotalesDetailStylesAndHeader(
-        `${province} · ${year}`,
+        province,
         `<strong>${provData.orders}</strong> ${provData.orders === 1 ? 'pedido' : 'pedidos'} en ${year}`,
         formatCurrency(Math.round(provData.amount)),
         'Buscar tienda, población o nº pedido...',
@@ -441,7 +441,7 @@ async function openTotalesNewClients() {
 
     const app = document.getElementById('app');
     let html = _ensureTotalesDetailStylesAndHeader(
-        `Clientes Nuevos · ${year}`,
+        'Clientes Nuevos',
         `<strong>${list.length}</strong> ${list.length === 1 ? 'cliente nuevo' : 'clientes nuevos'} en ${year}`,
         formatCurrency(Math.round(totalAmt)),
         'Buscar cliente o población...',
@@ -494,7 +494,7 @@ async function openTotalesActiveClients() {
 
     const app = document.getElementById('app');
     let html = _ensureTotalesDetailStylesAndHeader(
-        `Clientes con Compra · ${year}`,
+        'Clientes Compra',
         `<strong>${list.length}</strong> ${list.length === 1 ? 'cliente' : 'clientes'} con compra en ${year}`,
         formatCurrency(Math.round(totalAmt)),
         'Buscar cliente o población...',
@@ -546,6 +546,8 @@ function filterTotalesDetailList(rawQuery = '') {
         const hay = el.getAttribute('data-search') || '';
         el.style.display = (!q || hay.includes(q)) ? '' : 'none';
     });
+    const listEl = document.getElementById('totalesDetailList');
+    if (listEl) listEl.scrollTop = 0;
 }
 
 function clearTotalesDetailSearch() {
