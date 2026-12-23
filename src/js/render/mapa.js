@@ -343,15 +343,23 @@ async function initLeafletMap() {
             });
         });
 
-        // --- POSIBLES CLIENTES (marcadores ámbar/oro) ---
+        // --- POSIBLES CLIENTES (chincheta morada con estrella, distinta del GPS amarillo y de clientes circulares) ---
         const prospectStatusLabels = {
             nuevo: 'Nuevo',
             visitado: 'Visitado',
             interesado: 'Interesado',
             descartado: 'Descartado'
         };
-        const currentZoomForProspects = map.getZoom();
-        const initialProspectRadius = currentZoomForProspects <= 9 ? 7.2 : (currentZoomForProspects <= 11 ? 8.2 : 9.8);
+        const prospectPinIcon = L.divIcon({
+            className: 'prospect-map-pin-icon',
+            html: `<svg width="28" height="34" viewBox="0 0 28 34" fill="none" xmlns="http://www.w3.org/2000/svg" class="prospect-map-pin-svg">
+                <path d="M14 1.5C7.1 1.5 1.5 7.1 1.5 14C1.5 22.8 14 32.5 14 32.5C14 32.5 26.5 22.8 26.5 14C26.5 7.1 20.9 1.5 14 1.5Z" fill="#9333ea" stroke="#ffffff" stroke-width="2.4" stroke-linejoin="round"/>
+                <path d="M14 7.5L15.8 12.2L20.5 14L15.8 15.8L14 20.5L12.2 15.8L7.5 14L12.2 12.2L14 7.5Z" fill="#ffffff"/>
+            </svg>`,
+            iconSize: [28, 34],
+            iconAnchor: [14, 32],
+            popupAnchor: [0, -28]
+        });
 
         (Array.isArray(prospects) ? prospects : []).forEach(p => {
             if (!p || p.status === 'descartado') return;
@@ -376,12 +384,9 @@ async function initLeafletMap() {
             const pStatus = String(p.status || 'nuevo').toLowerCase();
             const pStatusLabel = prospectStatusLabels[pStatus] || 'Nuevo';
 
-            const marker = L.circleMarker([lat, lng], {
-                radius: initialProspectRadius,
-                fillColor: '#f59e0b',
-                color: '#ffffff',
-                weight: 2.5,
-                fillOpacity: 1
+            const marker = L.marker([lat, lng], {
+                icon: prospectPinIcon,
+                zIndexOffset: 250
             });
 
             marker._mapClientMeta = {

@@ -116,13 +116,13 @@
 }
 
 .map-filter-chip.is-prospect.is-active {
-    background: #fffbeb;
-    border-color: #f59e0b;
+    background: #faf5ff;
+    border-color: #9333ea;
 }
 
 .map-filter-chip.is-prospect.is-active .map-chip-count,
 .map-filter-chip.is-prospect.is-active .map-chip-label {
-    color: #b45309;
+    color: #7e22ce;
 }
 
 .map-canvas-wrapper {
@@ -262,7 +262,17 @@
 .dot-active { background-color: #16a34a; }
 .dot-inactive { background-color: #ef4444; }
 .dot-no-orders { background-color: #3b82f6; }
-.dot-prospect { background-color: #f59e0b; }
+.dot-prospect { background-color: #9333ea; }
+
+.prospect-map-pin-icon {
+    background: transparent !important;
+    border: none !important;
+}
+
+.prospect-map-pin-svg {
+    display: block;
+    filter: drop-shadow(0 2px 5px rgba(88, 28, 135, 0.38));
+}
 
 /* Clusters corporativos limpios */
 .marker-cluster-small,
@@ -385,9 +395,9 @@
 }
 
 .popup-status-pill.is-prospect {
-    background: #fef3c7;
-    color: #b45309;
-    border: 1px solid #fcd34d;
+    background: #f3e8ff;
+    color: #7e22ce;
+    border: 1px solid #d8b4fe;
     letter-spacing: 0.3px;
 }
 
@@ -708,7 +718,7 @@
 .map-cluster-dot.is-overdue { background: #ef4444; }
 .map-cluster-dot.is-active { background: #16a34a; }
 .map-cluster-dot.is-none { background: #3b82f6; }
-.map-cluster-dot.is-prospect { background: #f59e0b; }
+.map-cluster-dot.is-prospect { background: #9333ea; }
 
 .map-cluster-item-info {
     flex: 1 1 auto;
@@ -762,9 +772,9 @@
 }
 
 .map-cluster-item-badge.is-prospect {
-    background: #fef3c7;
-    color: #b45309;
-    border: 1px solid #fcd34d;
+    background: #f3e8ff;
+    color: #7e22ce;
+    border: 1px solid #d8b4fe;
     letter-spacing: 0.25px;
 }
 
@@ -789,13 +799,13 @@
 }
 
 .map-cluster-ficha-btn.is-prospect {
-    border-color: #fcd34d;
-    background: #fffbeb;
-    color: #b45309;
+    border-color: #d8b4fe;
+    background: #faf5ff;
+    color: #7e22ce;
 }
 
 .map-cluster-ficha-btn.is-prospect:active {
-    background: #fef3c7;
+    background: #f3e8ff;
 }
 
 /* ============================================================
@@ -855,13 +865,13 @@ body.dark-mode .map-filter-chip.is-none.is-active .map-chip-label {
 }
 
 body.dark-mode .map-filter-chip.is-prospect.is-active {
-    background: rgba(245, 158, 11, 0.22);
-    border-color: #f59e0b;
+    background: rgba(147, 51, 234, 0.22);
+    border-color: #a855f7;
 }
 
 body.dark-mode .map-filter-chip.is-prospect.is-active .map-chip-count,
 body.dark-mode .map-filter-chip.is-prospect.is-active .map-chip-label {
-    color: #fcd34d;
+    color: #d8b4fe;
 }
 
 body.dark-mode .map-canvas-wrapper {
@@ -924,9 +934,9 @@ body.dark-mode .popup-status-pill.is-none {
 }
 
 body.dark-mode .popup-status-pill.is-prospect {
-    background: rgba(245, 158, 11, 0.22);
-    color: #fcd34d;
-    border-color: rgba(245, 158, 11, 0.45);
+    background: rgba(147, 51, 234, 0.24);
+    color: #d8b4fe;
+    border-color: rgba(192, 132, 252, 0.45);
 }
 
 body.dark-mode .popup-prospect-state-pill {
@@ -999,9 +1009,9 @@ body.dark-mode .map-cluster-item-badge.is-none {
 }
 
 body.dark-mode .map-cluster-item-badge.is-prospect {
-    background: rgba(245, 158, 11, 0.22);
-    color: #fcd34d;
-    border-color: rgba(245, 158, 11, 0.45);
+    background: rgba(147, 51, 234, 0.24);
+    color: #d8b4fe;
+    border-color: rgba(192, 132, 252, 0.45);
 }
 
 body.dark-mode .map-cluster-ficha-btn {
@@ -1011,7 +1021,7 @@ body.dark-mode .map-cluster-ficha-btn {
 }
 
 body.dark-mode .map-cluster-ficha-btn.is-prospect {
-    background: rgba(245, 158, 11, 0.18);
-    border-color: rgba(245, 158, 11, 0.45);
-    color: #fcd34d;
+    background: rgba(147, 51, 234, 0.22);
+    border-color: rgba(192, 132, 252, 0.45);
+    color: #d8b4fe;
 }
