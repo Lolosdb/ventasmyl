@@ -1821,13 +1821,13 @@ async function renderObjetivos(isBack = false, selectedYear = null) {
                     <div class="v7-obj-row">
                         <div class="v7-month-name">${m}</div>
                         <div class="v7-col-val">
-                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-3" value="${formatInputPlainNumber(goals.data3[i])}" data-prev-val="${formatInputPlainNumber(goals.data3[i])}" onfocus="this.select()" onchange="handleGoalUpdate(3, ${i}, this.value, ${targetYear}, this)">
+                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-3" value="${anaFormatNoSymbol(goals.data3[i])}" data-prev-val="${formatInputPlainNumber(goals.data3[i])}" onfocus="onGoalInputFocus(this)" onblur="onGoalInputBlur(this)" onchange="handleGoalUpdate(3, ${i}, this.value, ${targetYear}, this)">
                         </div>
                         <div class="v7-col-val">
-                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-4" value="${formatInputPlainNumber(goals.data4[i])}" data-prev-val="${formatInputPlainNumber(goals.data4[i])}" onfocus="this.select()" onchange="handleGoalUpdate(4, ${i}, this.value, ${targetYear}, this)">
+                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-4" value="${anaFormatNoSymbol(goals.data4[i])}" data-prev-val="${formatInputPlainNumber(goals.data4[i])}" onfocus="onGoalInputFocus(this)" onblur="onGoalInputBlur(this)" onchange="handleGoalUpdate(4, ${i}, this.value, ${targetYear}, this)">
                         </div>
                         <div class="v7-col-val">
-                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-5" value="${formatInputPlainNumber(goals.data5[i])}" data-prev-val="${formatInputPlainNumber(goals.data5[i])}" onfocus="this.select()" onchange="handleGoalUpdate(5, ${i}, this.value, ${targetYear}, this)">
+                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-5" value="${anaFormatNoSymbol(goals.data5[i])}" data-prev-val="${formatInputPlainNumber(goals.data5[i])}" onfocus="onGoalInputFocus(this)" onblur="onGoalInputBlur(this)" onchange="handleGoalUpdate(5, ${i}, this.value, ${targetYear}, this)">
                         </div>
                     </div>
                 `).join('')}
@@ -1848,11 +1848,41 @@ async function renderObjetivos(isBack = false, selectedYear = null) {
     if (window.restoreScroll) window.restoreScroll();
 }
 
+function onGoalInputFocus(el) {
+    if (!el) return;
+    const prevRaw = el.dataset.prevVal;
+    let num = 0;
+    if (prevRaw !== undefined && prevRaw !== '') {
+        const parsedPrev = _parseStrictAnalyticsInteger(prevRaw);
+        num = parsedPrev.valid ? parsedPrev.value : 0;
+    } else {
+        const parsedVal = _parseStrictAnalyticsInteger(el.value);
+        num = parsedVal.valid ? parsedVal.value : 0;
+    }
+    el.value = num === 0 ? '' : formatInputPlainNumber(num);
+    el.select();
+}
+
+function onGoalInputBlur(el) {
+    if (!el) return;
+    const raw = String(el.value ?? '').trim();
+    const parsed = _parseStrictAnalyticsInteger(raw);
+    if (parsed.valid) {
+        el.value = anaFormatNoSymbol(parsed.value);
+    } else {
+        const prevParsed = _parseStrictAnalyticsInteger(el.dataset.prevVal);
+        const prevNum = prevParsed.valid ? prevParsed.value : 0;
+        el.value = anaFormatNoSymbol(prevNum);
+    }
+}
+
 async function handleGoalUpdate(level, monthIdx, value, year = null, inputEl = null) {
     const parsed = _parseStrictAnalyticsInteger(value);
     if (!parsed.valid) {
         if (inputEl && inputEl.dataset.prevVal !== undefined) {
-            inputEl.value = inputEl.dataset.prevVal;
+            const prevParsed = _parseStrictAnalyticsInteger(inputEl.dataset.prevVal);
+            const prevNum = prevParsed.valid ? prevParsed.value : 0;
+            inputEl.value = anaFormatNoSymbol(prevNum);
         }
         _notifyAnalytics('Importe no válido: se ha mantenido el valor anterior.');
         return;
@@ -1862,21 +1892,26 @@ async function handleGoalUpdate(level, monthIdx, value, year = null, inputEl = n
     const targetYear = (Number.isFinite(rawYear) && rawYear >= 2000) ? rawYear : new Date().getFullYear();
 
     if (inputEl) {
-        inputEl.value = formatInputPlainNumber(num);
-        inputEl.dataset.prevVal = inputEl.value;
+        inputEl.dataset.prevVal = formatInputPlainNumber(num);
+        inputEl.value = anaFormatNoSymbol(num);
     }
 
     await dataManager.updateGoal(level, monthIdx, num, targetYear);
 
+    const readGoalInputVal = (el) => {
+        if (!el) return 0;
+        const src = (el.dataset && el.dataset.prevVal !== undefined && el.dataset.prevVal !== '')
+            ? el.dataset.prevVal
+            : el.value;
+        return Math.max(0, Math.round(_parseAnalyticsNumber(src)));
+    };
+
     // Aviso no bloqueante si el orden lógico 3% <= 4% <= 5% no se cumple en ese mes
     const rowEl = inputEl ? inputEl.closest('.v7-obj-row') : null;
     if (rowEl) {
-        const g3El = rowEl.querySelector('.v7-val-3');
-        const g4El = rowEl.querySelector('.v7-val-4');
-        const g5El = rowEl.querySelector('.v7-val-5');
-        const g3 = g3El ? _parseAnalyticsNumber(g3El.value) : 0;
-        const g4 = g4El ? _parseAnalyticsNumber(g4El.value) : 0;
-        const g5 = g5El ? _parseAnalyticsNumber(g5El.value) : 0;
+        const g3 = readGoalInputVal(rowEl.querySelector('.v7-val-3'));
+        const g4 = readGoalInputVal(rowEl.querySelector('.v7-val-4'));
+        const g5 = readGoalInputVal(rowEl.querySelector('.v7-val-5'));
         if ((g3 > 0 && g4 > 0 && g3 > g4) || (g4 > 0 && g5 > 0 && g4 > g5)) {
             if (typeof window.showToast === 'function') {
                 window.showToast('⚠️ Revisa el orden de objetivos (3% ≤ 4% ≤ 5%).');
@@ -1891,13 +1926,16 @@ async function handleGoalUpdate(level, monthIdx, value, year = null, inputEl = n
         const inputs = document.querySelectorAll(`.v7-obj-body .v7-val-${level}`);
         let sum = 0;
         inputs.forEach(inp => {
-            sum += Math.max(0, Math.round(_parseAnalyticsNumber(inp.value)));
+            sum += readGoalInputVal(inp);
         });
         totalEl.textContent = anaFormatNoSymbol(sum);
     } else {
         renderObjetivos(true, targetYear);
     }
 }
+
+window.onGoalInputFocus = onGoalInputFocus;
+window.onGoalInputBlur = onGoalInputBlur;
 
 // --- FACTURACIÓN REAL ---
 async function renderFactura(isBack = false, preserveScrollLeft = null) {
