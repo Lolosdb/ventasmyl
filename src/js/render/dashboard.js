@@ -6,6 +6,97 @@ let currentDashDate = new Date(); // Estado global para el periodo seleccionado
 let _dashChartRange = '6m'; // '6m' | '12m'
 let _lastDashStats = null;
 
+function _toLocalISODate(d = new Date()) {
+    const dateObj = d instanceof Date ? d : new Date(d);
+    if (Number.isNaN(dateObj.getTime())) return '';
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const day = String(dateObj.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+function _getReportMonths(startD, endD, maxMonths = 120) {
+    const months = [];
+    if (!(startD instanceof Date) || !(endD instanceof Date)) return months;
+    if (Number.isNaN(startD.getTime()) || Number.isNaN(endD.getTime())) return months;
+    let y = startD.getFullYear();
+    let m = startD.getMonth();
+    const endY = endD.getFullYear();
+    const endM = endD.getMonth();
+    while ((y < endY || (y === endY && m <= endM)) && months.length < maxMonths) {
+        months.push({ y, m });
+        m++;
+        if (m > 11) {
+            m = 0;
+            y++;
+        }
+    }
+    return months;
+}
+
+function _parseDashLocalDate(rawVal) {
+    if (!rawVal) return null;
+    if (rawVal instanceof Date) {
+        return Number.isNaN(rawVal.getTime())
+            ? null
+            : new Date(rawVal.getFullYear(), rawVal.getMonth(), rawVal.getDate());
+    }
+    const raw = String(rawVal).trim();
+    if (!raw) return null;
+    const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) {
+        return new Date(parseInt(isoMatch[1], 10), parseInt(isoMatch[2], 10) - 1, parseInt(isoMatch[3], 10));
+    }
+    const esMatch = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (esMatch) {
+        return new Date(parseInt(esMatch[3], 10), parseInt(esMatch[2], 10) - 1, parseInt(esMatch[1], 10));
+    }
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+let _dashSplashTimer = null;
+let _dashScrollTimer = null;
+let _dashChartScrollTimer = null;
+let _visitNotesCache = null;
+
+function destroyDashCharts() {
+    if (_dashSplashTimer) {
+        clearTimeout(_dashSplashTimer);
+        _dashSplashTimer = null;
+    }
+    if (_dashScrollTimer) {
+        clearTimeout(_dashScrollTimer);
+        _dashScrollTimer = null;
+    }
+    if (_dashChartScrollTimer) {
+        clearTimeout(_dashChartScrollTimer);
+        _dashChartScrollTimer = null;
+    }
+    if (window.myTrendChart && typeof window.myTrendChart.destroy === 'function') {
+        window.myTrendChart.destroy();
+        window.myTrendChart = null;
+    }
+    if (window.myTrendChartYAxis && typeof window.myTrendChartYAxis.destroy === 'function') {
+        window.myTrendChartYAxis.destroy();
+        window.myTrendChartYAxis = null;
+    }
+}
+window.destroyDashCharts = destroyDashCharts;
+
+function _getDashOrderYearMonth(o) {
+    const rawDate = o && (o.date || o.dateISO);
+    const y = (o && o.year ? parseInt(o.year, 10) : null) ||
+              (typeof getYearFromDate === 'function' ? getYearFromDate(rawDate) : null);
+    const m = typeof getMonthFromDate === 'function' ? getMonthFromDate(rawDate) : null;
+    if (y && m !== null && m >= 0 && m <= 11) {
+        return { y, m };
+    }
+    const d = new Date(o && (o.dateISO || o.date));
+    if (Number.isNaN(d.getTime())) return { y: 0, m: -1 };
+    return { y: d.getFullYear(), m: d.getMonth() };
+}
+
 function _computeChartNiceScale(maxVal) {
     if (!maxVal || maxVal <= 0) return { max: 1000, stepSize: 250 };
     const rawStep = maxVal / 4;
@@ -94,13 +185,14 @@ function _buildDashTopClientRowHtml(clientItem, maxAmount) {
     const badgeClass = rankNum === 1 ? 'is-gold' : (rankNum === 2 ? 'is-silver' : (rankNum === 3 ? 'is-bronze' : ''));
     const barPct = maxAmount > 0 ? Math.max(4, Math.min(100, Math.round((clientItem.amount / maxAmount) * 100))) : 0;
     const safeName = _escapeDashHtml(clientItem.name || '');
-    const safeCode = clientItem.code ? String(clientItem.code).replace(/'/g, "\\'") : '';
-    const clickAttr = safeCode ? `onclick="openClientDetailModal('${safeCode}')" role="button" tabindex="0"` : '';
+    const hasCode = clientItem.code !== undefined && clientItem.code !== null && String(clientItem.code).trim() !== '';
+    const safeCodeAttr = hasCode ? _escapeDashHtml(String(clientItem.code).trim()) : '';
+    const clickAttr = hasCode ? `data-client-code="${safeCodeAttr}" onclick="openClientDetailModal(this.dataset.clientCode)" role="button" tabindex="0"` : '';
     const ordersCount = clientItem.orders || 0;
     const ordersText = ordersCount > 0 ? `${ordersCount} ${ordersCount === 1 ? 'pedido' : 'pedidos'}` : 'Mes actual';
 
     return `
-        <div class="dash-top-client-row ${safeCode ? 'is-clickable' : ''}" ${clickAttr}>
+        <div class="dash-top-client-row ${hasCode ? 'is-clickable' : ''}" ${clickAttr}>
             <div class="dash-rank-badge ${badgeClass}">${String(rankNum).padStart(2, '0')}</div>
             <div class="dash-top-client-info">
                 <div class="dash-top-client-name">${safeName}</div>
@@ -111,7 +203,7 @@ function _buildDashTopClientRowHtml(clientItem, maxAmount) {
             </div>
             <div class="dash-top-client-right">
                 <span class="dash-top-client-amount">${formatCurrency(Math.round(clientItem.amount))}</span>
-                ${safeCode ? '<span class="material-icons-round dash-top-client-chev">chevron_right</span>' : ''}
+                ${hasCode ? '<span class="material-icons-round dash-top-client-chev">chevron_right</span>' : ''}
             </div>
         </div>
     `;
@@ -150,7 +242,7 @@ async function renderDash(isBack = false) {
     const isDarkDash = document.body.classList.contains('dark-mode');
     const dueAlertPreview = dueVisitAlerts.slice(0, 2).map(n => {
         const badge = n.isProspect
-            ? `<span style="display:inline-flex;align-items:center;padding:1px 6px;margin-right:4px;border-radius:999px;background:${isDarkDash ? 'rgba(245,158,11,0.22)' : '#fef3c7'};color:${isDarkDash ? '#fcd34d' : '#b45309'};border:1px solid ${isDarkDash ? 'rgba(245,158,11,0.45)' : '#fcd34d'};font-size:9px;font-weight:900;letter-spacing:0.3px;vertical-align:middle;">POSIBLE</span>`
+            ? `<span style="display:inline-flex;align-items:center;padding:1px 6px;margin-right:4px;border-radius:999px;background:${isDarkDash ? 'rgba(245,158,11,0.22)' : '#fef3c7'};color:${isDarkDash ? '#fcd34d' : '#b45309'};border:1px solid ${isDarkDash ? 'rgba(245,158,11,0.45)' : '#fcd34d'};font-size:11px;font-weight:900;letter-spacing:0.2px;vertical-align:middle;">POSIBLE</span>`
             : '';
         return `${badge}${_escapeDashHtml(n.clientName)}: "${_escapeDashHtml(n.note)}"`;
     }).join(' · ');
@@ -225,15 +317,28 @@ async function renderDash(isBack = false) {
 
     const mOrders = await dataManager.getOrders();
     const curMonthOrders = mOrders.filter(o => {
-        const d = new Date(o.dateISO || o.date);
-        return !Number.isNaN(d.getTime()) && d.getMonth() === selectedMonth && d.getFullYear() === year;
+        const ym = _getDashOrderYearMonth(o);
+        return ym.y === year && ym.m === selectedMonth;
     });
+
+    let showAnnualClosingBanner = false;
+    const annualPrevYear = todayDate.getFullYear() - 1;
+    if (todayDate.getMonth() === 0 && annualPrevYear >= 2000) {
+        const dismissedKey = `annual_full_report_dismissed_${annualPrevYear}`;
+        const dismissedCfg = (dataManager && dataManager.db && typeof dataManager.db.get === 'function')
+            ? await dataManager.db.get('config', dismissedKey)
+            : null;
+        if (!(dismissedCfg && dismissedCfg.done)) {
+            showAnnualClosingBanner = mOrders.some(o => _getDashOrderYearMonth(o)?.y === annualPrevYear);
+        }
+    }
 
     const weeklyHtml = weeksList.map((w, i) => {
         const wTotal = curMonthOrders
             .filter(o => {
-                const day = new Date(o.dateISO || o.date).getDate();
-                return day >= w.start && day <= w.end;
+                const isoDay = _normalizeDashIsoDay(o.dateISO || o.date);
+                const day = isoDay ? parseInt(isoDay.slice(8, 10), 10) : NaN;
+                return Number.isFinite(day) && day >= w.start && day <= w.end;
             })
             .reduce((sum, o) => sum + (parseFloat(o.amount) || 0), 0);
 
@@ -305,6 +410,29 @@ async function renderDash(isBack = false) {
                 <div class="dash-visit-alert-sub">${dueAlertPreview}${dueVisitAlerts.length > 2 ? ` (+${dueVisitAlerts.length - 2} más)` : ''}</div>
             </div>
             <span class="dash-visit-alert-cta">Ver</span>
+        </div>
+        ` : ''}
+
+        ${showAnnualClosingBanner ? `
+        <div id="annualClosingReportBanner" style="display:flex;flex-direction:column;gap:12px;padding:14px 16px;margin-bottom:14px;border-radius:16px;background:${isDarkDash ? 'rgba(59,130,246,0.14)' : '#eff6ff'};border:1px solid ${isDarkDash ? 'rgba(96,165,250,0.38)' : '#bfdbfe'};box-shadow:${isDarkDash ? '0 4px 16px rgba(15,23,42,0.35)' : '0 2px 10px rgba(37,99,235,0.08)'};">
+            <div style="display:flex;align-items:flex-start;gap:12px;">
+                <div style="width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:${isDarkDash ? 'rgba(59,130,246,0.25)' : '#dbeafe'};color:${isDarkDash ? '#93c5fd' : '#1d4ed8'};">
+                    <span class="material-icons-round" style="font-size:22px;">summarize</span>
+                </div>
+                <div style="flex:1;min-width:0;">
+                    <div style="font-size:15px;font-weight:800;line-height:1.25;color:${isDarkDash ? '#f8fafc' : '#1e3a8a'};">Cierre anual ${annualPrevYear} disponible</div>
+                    <div style="margin-top:3px;font-size:13px;line-height:1.35;color:${isDarkDash ? '#cbd5e1' : '#334155'};">Descarga el Informe Completo del 1 ene al 31 dic ${annualPrevYear}.</div>
+                </div>
+            </div>
+            <div style="display:flex;gap:10px;width:100%;">
+                <button type="button" onclick="openAnnualClosingReport(${annualPrevYear})" style="flex:1.4;min-height:44px;padding:10px 14px;border:none;border-radius:12px;background:#2563eb;color:#ffffff;font-size:14px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;">
+                    <span class="material-icons-round" style="font-size:18px;">description</span>
+                    <span>Abrir informe</span>
+                </button>
+                <button type="button" onclick="dismissAnnualReportBanner(${annualPrevYear})" style="flex:0.8;min-height:44px;padding:10px 12px;border:1px solid ${isDarkDash ? 'rgba(148,163,184,0.4)' : '#cbd5e1'};border-radius:12px;background:${isDarkDash ? 'rgba(15,23,42,0.55)' : '#ffffff'};color:${isDarkDash ? '#e2e8f0' : '#475569'};font-size:14px;font-weight:700;cursor:pointer;">
+                    Ocultar
+                </button>
+            </div>
         </div>
         ` : ''}
 
@@ -437,7 +565,7 @@ async function renderDash(isBack = false) {
                         </div>
                         <div class="form-group flex-1">
                             <label class="form-label">Hasta</label>
-                            <input type="date" id="reportEndDate" class="form-input" value="${new Date().toISOString().split('T')[0]}">
+                            <input type="date" id="reportEndDate" class="form-input" value="${year < todayDate.getFullYear() ? `${year}-12-31` : _toLocalISODate(new Date())}">
                         </div>
                     </div>
                     <div class="flex gap-3">
@@ -477,7 +605,9 @@ async function renderDash(isBack = false) {
     if (window.activeCurrentNav) window.activeCurrentNav('dash');
 
     // Ocultar Splash Screen tras un breve retardo para asegurar suavidad
-    setTimeout(() => {
+    if (_dashSplashTimer) clearTimeout(_dashSplashTimer);
+    _dashSplashTimer = setTimeout(() => {
+        _dashSplashTimer = null;
         const splash = document.getElementById('splash-screen');
         if (splash) splash.classList.add('splash-hidden');
 
@@ -490,7 +620,9 @@ async function renderDash(isBack = false) {
     }, 800);
 
     // Auto-scroll a la semana actual en el carrusel y habilitar arrastre con ratón
-    setTimeout(() => {
+    if (_dashScrollTimer) clearTimeout(_dashScrollTimer);
+    _dashScrollTimer = setTimeout(() => {
+        _dashScrollTimer = null;
         const grid = document.querySelector('.weekly-sales-grid');
         const current = document.querySelector('.weekly-stat-card.current-week');
         if (grid && current) {
@@ -583,7 +715,9 @@ window.setDashChartRange = function(range) {
     if (_lastDashStats) {
         initDashCharts(_lastDashStats);
         if (range === '12m') {
-            setTimeout(() => {
+            if (_dashChartScrollTimer) clearTimeout(_dashChartScrollTimer);
+            _dashChartScrollTimer = setTimeout(() => {
+                _dashChartScrollTimer = null;
                 const sc = document.getElementById('trendChartScroll');
                 if (sc) sc.scrollLeft = sc.scrollWidth;
             }, 60);
@@ -594,6 +728,10 @@ window.setDashChartRange = function(range) {
 async function initDashCharts(stats) {
     const canvas = document.getElementById('trendChart');
     if (!canvas) return;
+    if (typeof Chart === 'undefined') {
+        console.warn('Chart.js no está disponible (modo offline o error de carga).');
+        return;
+    }
     _lastDashStats = stats;
 
     // Destruir instancias previas si existen para evitar duplicados y flickering
@@ -722,7 +860,7 @@ async function initDashCharts(stats) {
                             return `${label}: ${val}`;
                         },
                         afterBody: function(items) {
-                            if (!items || items.length < 2) return '';
+                            if (!items || items.length < 2 || !items[0]?.parsed || !items[1]?.parsed) return '';
                             const prev = items[0].parsed.y || 0;
                             const cur = items[1].parsed.y || 0;
                             if (prev <= 0 && cur <= 0) return '';
@@ -782,10 +920,38 @@ function closeReportModal() {
     if (modal) modal.classList.remove('open');
 }
 
+function openAnnualClosingReport(year) {
+    const targetYear = parseInt(year, 10) || (new Date().getFullYear() - 1);
+    openReportModal();
+    const startInput = document.getElementById('reportStartDate');
+    const endInput = document.getElementById('reportEndDate');
+    if (startInput) startInput.value = `${targetYear}-01-01`;
+    if (endInput) endInput.value = `${targetYear}-12-31`;
+}
+
+async function dismissAnnualReportBanner(year) {
+    const targetYear = parseInt(year, 10);
+    if (targetYear && dataManager && dataManager.db && typeof dataManager.db.put === 'function') {
+        try {
+            await dataManager.db.put('config', {
+                key: `annual_full_report_dismissed_${targetYear}`,
+                done: true,
+                timestamp: new Date().toISOString()
+            });
+        } catch (e) {
+            console.warn('No se pudo guardar el descarte del aviso anual:', e);
+        }
+    }
+    const banner = document.getElementById('annualClosingReportBanner');
+    if (banner) banner.remove();
+}
+
 window.renderDash = renderDash;
 window.initDashCharts = initDashCharts;
 window.openReportModal = openReportModal;
 window.closeReportModal = closeReportModal;
+window.openAnnualClosingReport = openAnnualClosingReport;
+window.dismissAnnualReportBanner = dismissAnnualReportBanner;
 
 // --- CALENDARIO VISUAL INTERACTIVO ---
 let currentCalendarDate = new Date();
@@ -827,22 +993,26 @@ async function renderCalendar() {
     const month = currentCalendarDate.getMonth();
     const monthName = new Intl.DateTimeFormat('es-ES', { month: 'long' }).format(currentCalendarDate);
 
-    // Obtener pedidos del mes para resaltar días
+    // Obtener pedidos del mes para resaltar días (fecha local con fallback a o.date)
     const orders = await dataManager.getOrders();
-    const ordersThisMonth = orders.filter(o => {
-        const d = new Date(o.dateISO);
-        return d.getFullYear() === year && d.getMonth() === month;
+    const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
+    const activeDays = new Set();
+    orders.forEach(o => {
+        const isoDay = _normalizeDashIsoDay(o.dateISO || o.date);
+        if (isoDay && isoDay.startsWith(monthPrefix)) {
+            const dayNum = parseInt(isoDay.slice(8, 10), 10);
+            if (Number.isFinite(dayNum)) activeDays.add(dayNum);
+        }
     });
 
-    const activeDays = new Set(ordersThisMonth.map(o => new Date(o.dateISO).getDate()));
-
+    const isDarkCal = document.body.classList.contains('dark-mode');
     let html = `
         <div class="calendar-nav">
-            <button class="icon-btn" style="color: #64748b;" onclick="changeCalendarMonth(-1)">
+            <button class="icon-btn" style="color: ${isDarkCal ? '#cbd5e1' : '#64748b'};" onclick="changeCalendarMonth(-1)">
                 <span class="material-icons-round">chevron_left</span>
             </button>
-            <div class="calendar-title">${monthName} ${year}</div>
-            <button class="icon-btn" style="color: #64748b;" onclick="changeCalendarMonth(1)">
+            <div class="calendar-title" style="color: ${isDarkCal ? '#f8fafc' : ''};">${monthName} ${year}</div>
+            <button class="icon-btn" style="color: ${isDarkCal ? '#cbd5e1' : '#64748b'};" onclick="changeCalendarMonth(1)">
                 <span class="material-icons-round">chevron_right</span>
             </button>
         </div>
@@ -922,16 +1092,17 @@ async function viewDayOrders(dateKey, dayNumber) {
     container.style.display = 'block';
     
     const dayTotal = dayOrders.reduce((acc, o) => acc + (parseFloat(o.amount) || 0), 0);
+    const isDarkDay = document.body.classList.contains('dark-mode');
 
     let html = `
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; padding: 0 4px;">
-            <p style="margin: 0; font-size: 11px; color: #64748b; letter-spacing: 0.5px; display: flex; align-items: baseline; gap: 5px;">
-                <span style="font-weight: 950; text-transform: uppercase; color: #1e293b;">Pedidos del día ${dayNumber}</span>
-                <span style="font-weight: 400; font-style: italic; text-transform: none; letter-spacing: normal; color: #94a3b8;">
+            <p style="margin: 0; font-size: 11px; color: ${isDarkDay ? '#94a3b8' : '#64748b'}; letter-spacing: 0.5px; display: flex; align-items: baseline; gap: 5px;">
+                <span style="font-weight: 950; text-transform: uppercase; color: ${isDarkDay ? '#f8fafc' : '#1e293b'};">Pedidos del día ${dayNumber}</span>
+                <span style="font-weight: 400; font-style: italic; text-transform: none; letter-spacing: normal; color: ${isDarkDay ? '#94a3b8' : '#94a3b8'};">
                     (${dayOrders.length} ${dayOrders.length === 1 ? 'pedido' : 'pedidos'})
                 </span>
             </p>
-            <div style="background: #f0f9ff; color: #0369a1; font-size: 11px; font-weight: 900; padding: 4px 12px; border-radius: 99px; border: 1px solid #bae6fd;">
+            <div style="background: ${isDarkDay ? 'rgba(14,165,233,0.18)' : '#f0f9ff'}; color: ${isDarkDay ? '#7dd3fc' : '#0369a1'}; font-size: 11px; font-weight: 900; padding: 4px 12px; border-radius: 99px; border: 1px solid ${isDarkDay ? 'rgba(56,189,248,0.4)' : '#bae6fd'};">
                 ${formatCurrency(Math.round(dayTotal))}
             </div>
         </div>
@@ -940,9 +1111,9 @@ async function viewDayOrders(dateKey, dayNumber) {
     dayOrders.forEach(o => {
         const safeIdArg = _escapeDashHtml(JSON.stringify(String(o.id ?? '')));
         html += `
-            <div class="day-order-item" onclick="closeCalendarModal(); openEditOrderModal(${safeIdArg})">
-                <div style="font-weight: 800; color: #1e293b; text-transform: uppercase;">${_escapeDashHtml(o.shop)}</div>
-                <div style="font-weight: 900; color: #0ea5e9;">${formatCurrency(Math.round(o.amount || 0))}</div>
+            <div class="day-order-item" style="${isDarkDay ? 'background:#1e293b;border-color:#334155;' : ''}" onclick="closeCalendarModal(); openEditOrderModal(${safeIdArg})">
+                <div style="font-weight: 800; color: ${isDarkDay ? '#f1f5f9' : '#1e293b'}; text-transform: uppercase;">${_escapeDashHtml(o.shop)}</div>
+                <div style="font-weight: 900; color: ${isDarkDay ? '#38bdf8' : '#0ea5e9'};">${formatCurrency(Math.round(parseFloat(o.amount) || 0))}</div>
             </div>
         `;
     });
@@ -976,29 +1147,35 @@ async function previewReport() {
         const lookup = dataManager.buildClientLookup(clients);
         const salesHistory = await dataManager.getSalesHistory();
         
-        const startD = new Date(start);
+        const startD = _parseDashLocalDate(start);
+        const endD = _parseDashLocalDate(end);
+        if (!startD || !endD) {
+            content.innerHTML = '<p style="padding:20px;text-align:center;color:#ef4444;font-weight:700;">Las fechas seleccionadas no son válidas.</p>';
+            return;
+        }
         startD.setHours(0, 0, 0, 0);
-        const endD = new Date(end);
         endD.setHours(23, 59, 59, 999);
+        if (startD > endD) {
+            content.innerHTML = '<p style="padding:20px;text-align:center;color:#ef4444;font-weight:700;">La fecha inicial no puede ser posterior a la final.</p>';
+            return;
+        }
         
-        const startPrev = new Date(startD); startPrev.setFullYear(startPrev.getFullYear() - 1);
-        const prevYear = startPrev.getFullYear();
-        const prevYearData = salesHistory[prevYear] || Array(12).fill(0);
-
         const currentOrders = orders.filter(o => {
-            const d = new Date(o.dateISO || o.date);
-            return !Number.isNaN(d.getTime()) && d >= startD && d <= endD;
+            const d = _parseDashLocalDate(o.dateISO || o.date);
+            return d && d >= startD && d <= endD;
         });
         
-        const ventasActual = currentOrders.reduce((s, o) => s + (o.amount || 0), 0);
+        const ventasActual = currentOrders.reduce((s, o) => s + (parseFloat(o.amount) || 0), 0);
         
-        // Sumar meses del año anterior desde el historial
+        // Sumar los meses equivalentes del año anterior desde el historial, respetando saltos de año
+        const reportMonths = _getReportMonths(startD, endD, 120);
         let ventasAnterior = 0;
-        const startM = startD.getMonth();
-        const endM = endD.getMonth();
-        for (let i = startM; i <= endM; i++) {
-            ventasAnterior += (prevYearData[i] || 0);
-        }
+        reportMonths.forEach(({ y, m }) => {
+            const prevYData = salesHistory[y - 1];
+            if (Array.isArray(prevYData)) {
+                ventasAnterior += (prevYData[m] || 0);
+            }
+        });
 
         const diff = ventasActual - ventasAnterior;
         const crecimiento = ventasAnterior > 0 ? (diff / ventasAnterior * 100).toFixed(1) : '---';
@@ -1046,7 +1223,7 @@ async function previewReport() {
             const key = c ? `code_${c.code}` : `shop_${normalizeTextKey(o.shop)}`;
             const displayName = c ? c.name : o.shop;
             if (!clientStats[key]) clientStats[key] = { name: displayName, amount: 0, count: 0 };
-            clientStats[key].amount += (o.amount || 0);
+            clientStats[key].amount += (parseFloat(o.amount) || 0);
             clientStats[key].count++;
         });
 
@@ -1055,7 +1232,8 @@ async function previewReport() {
             .slice(0, 15);
 
         if (sorted.length === 0) {
-            html += `<tr><td colspan="3" style="padding: 20px; text-align: center; color: #64748b; font-weight: 700;">No hay pedidos registrados en este periodo.</td></tr>`;
+            const emptyColor = document.body.classList.contains('dark-mode') ? '#94a3b8' : '#64748b';
+            html += `<tr><td colspan="3" style="padding: 20px; text-align: center; color: ${emptyColor}; font-weight: 700;">No hay pedidos registrados en este periodo.</td></tr>`;
         } else {
             sorted.forEach(data => {
                 html += `
@@ -1082,6 +1260,16 @@ async function generateStrategicReport() {
         const start = document.getElementById('reportStartDate').value;
         const end = document.getElementById('reportEndDate').value;
         if (!start || !end) return alert("Selecciona fechas");
+        if (typeof XLSX === 'undefined') {
+            return alert("La librería de Excel no está disponible ahora (revisa tu conexión e inténtalo de nuevo).");
+        }
+
+        const startD = _parseDashLocalDate(start);
+        const endD = _parseDashLocalDate(end);
+        if (!startD || !endD) return alert("Las fechas seleccionadas no son válidas.");
+        startD.setHours(0, 0, 0, 0);
+        endD.setHours(23, 59, 59, 999);
+        if (startD > endD) return alert("La fecha inicial no puede ser posterior a la final.");
 
         const orders = await dataManager.getOrders();
         const clients = await dataManager.getClients();
@@ -1091,38 +1279,42 @@ async function generateStrategicReport() {
             const c = dataManager.resolveClientForOrder(o, lookup);
             return c ? `code_${c.code}` : `shop_${normalizeTextKey(o.shop)}`;
         };
-
-        const startD = new Date(start); startD.setHours(0,0,0,0);
-        const endD = new Date(end); endD.setHours(23,59,59,999);
         
-        const prevYear = startD.getFullYear() - 1;
-        const prevYearData = salesHistory[prevYear] || Array(12).fill(0);
-
-        const currentOrders = orders.filter(o => { const d = new Date(o.dateISO); return d >= startD && d <= endD; });
+        const currentOrders = orders.filter(o => {
+            const d = _parseDashLocalDate(o.dateISO || o.date);
+            return d && d >= startD && d <= endD;
+        });
 
         const wb = XLSX.utils.book_new();
 
         // 1. KPIs RESUMEN
-        const ventasActual = currentOrders.reduce((s, o) => s + (o.amount || 0), 0);
+        const ventasActual = currentOrders.reduce((s, o) => s + (parseFloat(o.amount) || 0), 0);
         
+        const reportMonths = _getReportMonths(startD, endD, 120);
         let ventasAnterior = 0;
-        const startM = startD.getMonth();
-        const endM = endD.getMonth();
-        for (let i = startM; i <= endM; i++) {
-            ventasAnterior += (prevYearData[i] || 0);
-        }
+        reportMonths.forEach(({ y, m }) => {
+            const prevYData = salesHistory[y - 1];
+            if (Array.isArray(prevYData)) {
+                ventasAnterior += (prevYData[m] || 0);
+            }
+        });
+        const prevYears = Array.from(new Set(reportMonths.map(({ y }) => y - 1)));
+        const prevYearsLabel = prevYears.length > 0 ? prevYears.join(', ') : String(startD.getFullYear() - 1);
         const diff = ventasActual - ventasAnterior;
         
         const kpis = [
             { "MÉTRICA": "Ventas Totales (Periodo Base)", "VALOR": Math.round(ventasActual), "NOTA": "" },
-            { "MÉTRICA": `Ventas Año Anterior (${prevYear})`, "VALOR": Math.round(ventasAnterior), "NOTA": "Datos históricos consolidados" },
+            { "MÉTRICA": `Ventas Año Anterior (${prevYearsLabel})`, "VALOR": Math.round(ventasAnterior), "NOTA": "Datos históricos consolidados" },
             { "MÉTRICA": "Crecimiento de facturación (%)", "VALOR": ventasAnterior > 0 ? (diff/ventasAnterior*100).toFixed(1) + '%' : '---', "NOTA": diff >= 0 ? "Positivo" : "Negativo" },
             { "MÉTRICA": "Total Pedidos (Periodo Base)", "VALOR": currentOrders.length, "NOTA": "" },
             { "MÉTRICA": "Ticket Medio de Compra (€)", "VALOR": currentOrders.length > 0 ? Math.round(ventasActual/currentOrders.length) : 0, "NOTA": "" },
             { "MÉTRICA": "Clientes Únicos Activos", "VALOR": new Set(currentOrders.map(o => getClientKey(o))).size, "NOTA": "Distintos clientes que compraron ahora" }
         ];
         
-        const shopsBeforeStart = new Set(orders.filter(o => new Date(o.dateISO) < startD).map(o => getClientKey(o)));
+        const shopsBeforeStart = new Set(orders.filter(o => {
+            const d = new Date(o.dateISO || o.date);
+            return !Number.isNaN(d.getTime()) && d < startD;
+        }).map(o => getClientKey(o)));
         const newClients = Array.from(new Set(currentOrders.map(o => getClientKey(o)))).filter(k => !shopsBeforeStart.has(k)).length;
         kpis.push({ "MÉTRICA": "Recién Adquiridos (1ª Compra)", "VALOR": newClients, "NOTA": "Atraídos en esta fecha concreta" });
 
@@ -1130,18 +1322,24 @@ async function generateStrategicReport() {
 
         // 2. EVOLUC MENSUAL
         const monthNames = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+        const spansMultipleYears = new Set(reportMonths.map(({ y }) => y)).size > 1;
         const evolution = [];
-        for (let i = startM; i <= endM; i++) {
-            const actual = currentOrders.filter(o => new Date(o.dateISO).getMonth() === i).reduce((s, o) => s + (o.amount || 0), 0);
-            const prev = prevYearData[i] || 0;
+        reportMonths.forEach(({ y, m }) => {
+            const monthOrders = currentOrders.filter(o => {
+                const ym = _getDashOrderYearMonth(o);
+                return ym.y === y && ym.m === m;
+            });
+            const actual = monthOrders.reduce((s, o) => s + (parseFloat(o.amount) || 0), 0);
+            const prevYData = salesHistory[y - 1];
+            const prev = Array.isArray(prevYData) ? (prevYData[m] || 0) : 0;
             evolution.push({
-                "MES": monthNames[i],
+                "MES": spansMultipleYears ? `${monthNames[m]} ${y}` : monthNames[m],
                 "VENTAS FECHAS": Math.round(actual),
                 "VENTAS AÑO ANTERIOR": Math.round(prev),
                 "DIFERENCIA (€)": Math.round(actual - prev),
-                "Nº PEDIDOS MES": currentOrders.filter(o => new Date(o.dateISO).getMonth() === i).length
+                "Nº PEDIDOS MES": monthOrders.length
             });
-        }
+        });
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(evolution), "2. Evoluc Mensual");
 
         // 3. TOP CLIENTES
@@ -1151,7 +1349,7 @@ async function generateStrategicReport() {
             const key = getClientKey(o);
             const displayName = c ? c.name : o.shop;
             if (!clientStats[key]) clientStats[key] = { name: displayName, client: c, amount: 0, count: 0 };
-            clientStats[key].amount += (o.amount || 0);
+            clientStats[key].amount += (parseFloat(o.amount) || 0);
             clientStats[key].count++;
         });
         const ranking = Object.values(clientStats)
@@ -1172,7 +1370,11 @@ async function generateStrategicReport() {
 
         // 4. FUGAS RIESGO
         const currentShops = new Set(currentOrders.map(o => getClientKey(o)));
-        const prevOrdersExist = orders.filter(o => new Date(o.dateISO).getFullYear() === prevYear);
+        const prevYearSet = new Set(prevYears);
+        const prevOrdersExist = orders.filter(o => {
+            const ym = _getDashOrderYearMonth(o);
+            return prevYearSet.has(ym.y);
+        });
         const prevShopsStats = {};
         prevOrdersExist.forEach(o => {
             const k = getClientKey(o);
@@ -1180,7 +1382,7 @@ async function generateStrategicReport() {
                 const c = dataManager.resolveClientForOrder(o, lookup);
                 const displayName = c ? c.name : o.shop;
                 if (!prevShopsStats[k]) prevShopsStats[k] = { name: displayName, amount: 0 };
-                prevShopsStats[k].amount += (o.amount || 0);
+                prevShopsStats[k].amount += (parseFloat(o.amount) || 0);
             }
         });
         const fugas = Object.values(prevShopsStats).map(item => ({ "KPI": "CLIENTE PERDIDO", "TIENDA": item.name, "VENTA AÑO PASADO": Math.round(item.amount) }));
@@ -1195,10 +1397,10 @@ async function generateStrategicReport() {
             const prov = (c.province || "DESCONOCIDO").toUpperCase();
             const pob = (c.location || "DESCONOCIDO").toUpperCase();
             if (!provStats[prov]) provStats[prov] = { amount: 0, count: 0 };
-            provStats[prov].amount += (o.amount || 0);
+            provStats[prov].amount += (parseFloat(o.amount) || 0);
             provStats[prov].count++;
             if (!pobStats[pob]) pobStats[pob] = { amount: 0, count: 0 };
-            pobStats[pob].amount += (o.amount || 0);
+            pobStats[pob].amount += (parseFloat(o.amount) || 0);
             pobStats[pob].count++;
         });
         const provRows = Object.entries(provStats).sort((a,b) => b[1].amount - a[1].amount).map(([p, d]) => ({ "PROVINCIA": p, "FACTURACIÓN (€)": Math.round(d.amount), "Nº PEDIDOS": d.count }));
@@ -1209,7 +1411,7 @@ async function generateStrategicReport() {
         // 6. TRAMOS
         const tramos = { "<100€": 0, "100-500€": 0, "500-1000€": 0, ">1000€": 0 };
         currentOrders.forEach(o => {
-            const amt = o.amount || 0;
+            const amt = parseFloat(o.amount) || 0;
             if (amt < 100) tramos["<100€"]++;
             else if (amt < 500) tramos["100-500€"]++;
             else if (amt < 1000) tramos["500-1000€"]++;
@@ -1219,15 +1421,21 @@ async function generateStrategicReport() {
 
         // 7. BASE DE DATOS
         const dbSheet = currentOrders
-            .sort((a,b) => (a.displayId || 0) - (b.displayId || 0))
+            .sort((a, b) => {
+                const yA = _getDashOrderYearMonth(a).y;
+                const yB = _getDashOrderYearMonth(b).y;
+                if (yA !== yB) return yA - yB;
+                return (parseInt(a.displayId, 10) || 0) - (parseInt(b.displayId, 10) || 0);
+            })
             .map(o => {
                 const c = dataManager.resolveClientForOrder(o, lookup) || {};
+                const localOrderDate = _parseDashLocalDate(o.dateISO || o.date);
                 return {
                     "Nº": o.displayId || String(o.id).split('-').pop(),
-                    "FECHA": new Date(o.dateISO).toLocaleDateString('es-ES'),
+                    "FECHA": localOrderDate ? localOrderDate.toLocaleDateString('es-ES') : '---',
                     "CÓDIGO": c.code || o.clientCode || "---",
                     "TIENDA": c.name || o.shop,
-                    "IMPORTE": Math.round(o.amount || 0),
+                    "IMPORTE": Math.round(parseFloat(o.amount) || 0),
                     "PROVINCIA": (c.province || "---").toUpperCase(),
                     "POBLACIÓN": (c.location || "---").toUpperCase()
                 };
@@ -1273,8 +1481,24 @@ async function generateStrategicReport() {
             ws['!cols'] = colWidths;
         });
 
-        XLSX.writeFile(wb, `Informe_Estrategico_${start}_al_${end}.xlsx`);
-        closeReportModal();
+        let writeOk = false;
+        try {
+            XLSX.writeFile(wb, `Informe_Estrategico_${start}_al_${end}.xlsx`);
+            writeOk = true;
+        } catch (writeErr) {
+            console.error('Error descargando Informe Estratégico:', writeErr);
+            alert("No se pudo descargar el archivo Excel. Inténtalo de nuevo.");
+        }
+        if (writeOk) {
+            const fullYearMatch = String(start || '').trim().match(/^(\d{4})-01-01$/);
+            if (fullYearMatch) {
+                const reportYear = parseInt(fullYearMatch[1], 10);
+                if (String(end || '').trim() === `${reportYear}-12-31` && reportYear < new Date().getFullYear()) {
+                    await dismissAnnualReportBanner(reportYear);
+                }
+            }
+            closeReportModal();
+        }
     } catch (e) {
         console.error(e);
         alert("Error generando Informe BI");
@@ -1359,31 +1583,34 @@ async function openVisitNotesModal(filterMode = null, searchQuery = null) {
     if (typeof window.initClearableInputs === 'function') {
         window.initClearableInputs(modal);
     }
-    await renderVisitNotesList();
+    await renderVisitNotesList(true);
 }
 
-async function renderVisitNotesList() {
+async function renderVisitNotesList(forceRefresh = true) {
     const container = document.getElementById('visitNotesListContainer');
     if (!container) return;
 
-    const allNotes = await dataManager.getVisitNotes();
-    const dueAlerts = typeof dataManager.getDueVisitAlerts === 'function'
-        ? await dataManager.getDueVisitAlerts()
-        : [];
-    const prospectAlerts = Array.isArray(dueAlerts)
-        ? dueAlerts.filter(a => a && a.isProspect)
-        : [];
+    if (forceRefresh || !_visitNotesCache) {
+        const allNotes = await dataManager.getVisitNotes();
+        const dueAlerts = typeof dataManager.getDueVisitAlerts === 'function'
+            ? await dataManager.getDueVisitAlerts()
+            : [];
+        const prospectAlerts = Array.isArray(dueAlerts)
+            ? dueAlerts.filter(a => a && a.isProspect)
+            : [];
 
-    const combined = [
-        ...allNotes.map(n => ({ ...n, isProspect: false })),
-        ...prospectAlerts.map(a => ({
-            ...a,
-            isProspect: true,
-            done: false,
-            date: a.dueDate || a.alertDate || '',
-            createdAt: a.alertDate || a.dueDate || ''
-        }))
-    ];
+        _visitNotesCache = [
+            ...allNotes.map(n => ({ ...n, isProspect: false })),
+            ...prospectAlerts.map(a => ({
+                ...a,
+                isProspect: true,
+                done: false,
+                date: a.dueDate || a.alertDate || '',
+                createdAt: a.alertDate || a.dueDate || ''
+            }))
+        ];
+    }
+    const combined = _visitNotesCache;
 
     const todayISO = _getTodayLocalISODash();
     const normFn = window.normalizeTextKey || (s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim());
@@ -1422,7 +1649,7 @@ async function renderVisitNotesList() {
             const alertBadgeHtml = n.alertDate
                 ? `<span class="vn-alert-badge ${isOverdue ? 'vn-alert-overdue' : 'vn-alert-today'}">🔔 ${isOverdue ? `Vencida (${alertShort})` : `HOY (${alertShort})`}</span>`
                 : '';
-            const prospectBadge = `<span style="display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;background:${isDark ? 'rgba(245,158,11,0.22)' : '#fef3c7'};color:${isDark ? '#fcd34d' : '#b45309'};border:1px solid ${isDark ? 'rgba(245,158,11,0.45)' : '#fcd34d'};font-size:9.5px;font-weight:900;letter-spacing:0.3px;flex-shrink:0;">POSIBLE</span>`;
+            const prospectBadge = `<span style="display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;background:${isDark ? 'rgba(245,158,11,0.22)' : '#fef3c7'};color:${isDark ? '#fcd34d' : '#b45309'};border:1px solid ${isDark ? 'rgba(245,158,11,0.45)' : '#fcd34d'};font-size:11px;font-weight:900;letter-spacing:0.2px;flex-shrink:0;">POSIBLE</span>`;
             const amberText = isDark ? '#fbbf24' : '#b45309';
             const amberCardBorder = isDark ? 'rgba(245,158,11,0.45)' : '#fcd34d';
             const amberBtnBg = isDark ? 'rgba(245,158,11,0.16)' : '#fffbeb';
@@ -1538,13 +1765,22 @@ function closeVisitNotesModal() {
 
 function setVisitNotesFilter(mode) {
     _visitNotesFilter = mode;
-    document.querySelectorAll('.vn-filter-tab').forEach(btn => btn.classList.remove('is-active'));
-    openVisitNotesModal(mode, _visitNotesSearch);
+    const modal = document.getElementById('visitNotesModal');
+    if (modal) {
+        const tabs = modal.querySelectorAll('.vn-filter-tab');
+        tabs.forEach(btn => {
+            const onClickAttr = btn.getAttribute('onclick') || '';
+            btn.classList.toggle('is-active', onClickAttr.includes(`'${mode}'`));
+        });
+        renderVisitNotesList(false);
+    } else {
+        openVisitNotesModal(mode, _visitNotesSearch);
+    }
 }
 
 function filterVisitNotesList(val) {
     _visitNotesSearch = val || '';
-    renderVisitNotesList();
+    renderVisitNotesList(false);
 }
 
 async function openStartupVisitAlertsModal(dueAlerts = null) {
@@ -1589,7 +1825,7 @@ async function openStartupVisitAlertsModal(dueAlerts = null) {
                         const amberText = isDarkStartup ? '#fbbf24' : '#b45309';
                         const amberCardBorder = isDarkStartup ? 'rgba(245,158,11,0.45)' : '#fcd34d';
                         const amberBtnBg = isDarkStartup ? 'rgba(245,158,11,0.16)' : '#fffbeb';
-                        const prospectBadge = `<span style="display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;background:${isDarkStartup ? 'rgba(245,158,11,0.22)' : '#fef3c7'};color:${isDarkStartup ? '#fcd34d' : '#b45309'};border:1px solid ${amberCardBorder};font-size:9.5px;font-weight:900;letter-spacing:0.3px;flex-shrink:0;">POSIBLE</span>`;
+                        const prospectBadge = `<span style="display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;background:${isDarkStartup ? 'rgba(245,158,11,0.22)' : '#fef3c7'};color:${isDarkStartup ? '#fcd34d' : '#b45309'};border:1px solid ${amberCardBorder};font-size:11px;font-weight:900;letter-spacing:0.2px;flex-shrink:0;">POSIBLE</span>`;
                         return `
                             <div class="vn-note-card" style="border-color: ${amberCardBorder};" data-prospect-id="${safePidAttr}">
                                 <div class="vn-note-top">

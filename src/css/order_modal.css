@@ -598,6 +598,96 @@ body.dark-mode .order-currency-unit {
     color: #f1f5f9;
 }
 
+body.dark-mode .order-section-title,
+body.dark-mode .order-new-client-text {
+    color: #cbd5e1;
+}
+
+body.dark-mode .order-section-title .material-icons-round {
+    color: #38bdf8;
+}
+
+body.dark-mode .order-form-label {
+    color: #94a3b8;
+}
+
+body.dark-mode .order-input::placeholder {
+    color: #64748b;
+}
+
+body.dark-mode .order-new-client-pill {
+    background: #0f172a;
+    border-color: #334155;
+}
+
+body.dark-mode .order-new-client-pill .slider {
+    background-color: #475569;
+}
+
+body.dark-mode .btn-auto-plus,
+body.dark-mode .order-dictate-btn {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: rgba(56, 189, 248, 0.35);
+    color: #7dd3fc;
+}
+
+body.dark-mode .order-billing-block.is-active-tampo {
+    background: rgba(37, 99, 235, 0.16);
+    border-color: rgba(96, 165, 250, 0.45);
+}
+
+body.dark-mode .order-billing-block.is-active-servido {
+    background: rgba(22, 163, 74, 0.16);
+    border-color: rgba(74, 222, 128, 0.45);
+}
+
+body.dark-mode .order-no-tampo-amount-panel {
+    border-top-color: rgba(96, 165, 250, 0.4);
+}
+
+body.dark-mode .order-tampo-calc-bar {
+    background: #1e293b;
+    border-color: rgba(96, 165, 250, 0.35);
+    color: #93c5fd;
+}
+
+body.dark-mode .order-tampo-calc-bar.is-warning {
+    background: rgba(239, 68, 68, 0.16);
+    border-color: rgba(248, 113, 113, 0.4);
+    color: #fca5a5;
+}
+
+body.dark-mode .order-status-pill.is-almacen {
+    background: rgba(245, 158, 11, 0.2);
+    border-color: rgba(251, 191, 36, 0.4);
+    color: #fcd34d;
+}
+
+body.dark-mode .order-status-pill.is-tampo {
+    background: rgba(37, 99, 235, 0.22);
+    border-color: rgba(96, 165, 250, 0.42);
+    color: #93c5fd;
+}
+
+body.dark-mode .order-status-pill.is-servido {
+    background: rgba(22, 163, 74, 0.2);
+    border-color: rgba(74, 222, 128, 0.42);
+    color: #86efac;
+}
+
+body.dark-mode .order-date-clear-btn,
+body.dark-mode .order-btn-delete {
+    background: rgba(239, 68, 68, 0.18);
+    border-color: rgba(248, 113, 113, 0.4);
+    color: #fca5a5;
+}
+
+body.dark-mode .order-btn-cancel {
+    background: #0f172a;
+    border-color: #334155;
+    color: #cbd5e1;
+}
+
 /* Selector táctil desplegable de clientes en Nuevo Pedido */
 .order-client-picker {
     position: relative;

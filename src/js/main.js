@@ -25,9 +25,23 @@ window.restoreScroll = function() {
  * @param {boolean} isBack - Si el cambio viene de una acción de retroceso.
  */
 function updateHistoryState(viewName, isBack = false) {
+    const prevView = window.currentView;
     const app = document.getElementById('app');
-    if (app && window.currentView && window.currentView !== viewName) {
-        window.viewScrollPositions[window.currentView] = app.scrollTop;
+    if (app && prevView && prevView !== viewName) {
+        window.viewScrollPositions[prevView] = app.scrollTop;
+    }
+
+    // Limpieza de recursos al salir de la vista anterior
+    if (prevView && prevView !== viewName) {
+        if (prevView === 'mapa' && typeof window.destroyLeafletMap === 'function') {
+            window.destroyLeafletMap();
+        }
+        if (prevView === 'dash' && typeof window.destroyDashCharts === 'function') {
+            window.destroyDashCharts();
+        }
+        if (typeof window.stopVoiceDictationIfActive === 'function') {
+            window.stopVoiceDictationIfActive();
+        }
     }
 
     if (isBack) {
@@ -50,37 +64,160 @@ function updateHistoryState(viewName, isBack = false) {
     window.currentView = viewName;
 }
 
-// Escuchar el botón de retroceso del sistema
+function _syncScrollAfterModalClose() {
+    if (typeof window.syncModalBodyScroll === 'function') {
+        window.syncModalBodyScroll();
+        return;
+    }
+    const anyOpen = document.querySelector('.modal-overlay.open, #navMenu.open, #navMenuOverlay.open, .nav-menu-overlay.open');
+    if (!anyOpen) {
+        document.body.classList.remove('no-scroll');
+        document.body.style.overflow = '';
+    }
+}
+
+function _tryCloseTopModalForBack() {
+    const navMenu = document.getElementById('navMenuOverlay') || document.getElementById('navMenu');
+    if (navMenu && navMenu.classList.contains('open')) {
+        if (typeof window.closeNavMenu === 'function') window.closeNavMenu();
+        else navMenu.classList.remove('open');
+        _syncScrollAfterModalClose();
+        return true;
+    }
+
+    const modalOrder = [
+        ['annualSummaryModal', 'closeAnnualSummaryModal'],
+        ['yearsModal', 'closeManagementYearsModal'],
+        ['nearbyRadarModal', 'closeNearbyRadarModal'],
+        ['infoModal', 'closeInfoModal'],
+        ['backupsModal', 'closeBackupsModal'],
+        ['analyticsEditModal', 'closeAnalyticsEditModal'],
+        ['reportModal', 'closeReportModal'],
+        ['calendarModal', 'closeCalendarModal'],
+        ['visitNotesModal', 'closeVisitNotesModal'],
+        ['startupVisitAlertsModal', 'closeStartupVisitAlertsModal'],
+        ['deptModal', 'closeDeptModal'],
+        ['deptDetailModal', 'closeDeptDetailModal'],
+        ['prospectModal', 'closeProspectModal'],
+        ['prospectDetailModal', 'closeProspectDetailModal'],
+        ['newClientModal', 'closeNewClientModal'],
+        ['clientDetailModal', 'closeClientDetailModal'],
+        ['newOrderModal', 'closeNewOrderModal'],
+        ['mapClusterSheet', 'closeMapClusterSheet']
+    ];
+
+    for (let i = 0; i < modalOrder.length; i++) {
+        const [id, fnName] = modalOrder[i];
+        const el = document.getElementById(id);
+        if (el && el.classList.contains('open')) {
+            if (typeof window.stopVoiceDictationIfActive === 'function') {
+                window.stopVoiceDictationIfActive();
+            }
+            if (id === 'newClientModal') {
+                window._pendingProspectConversion = null;
+            }
+            if (typeof window[fnName] === 'function') {
+                window[fnName]();
+            } else {
+                el.classList.remove('open');
+            }
+            _syncScrollAfterModalClose();
+            return true;
+        }
+    }
+
+    const fallbackOpen = document.querySelectorAll('.modal-overlay.open');
+    if (fallbackOpen && fallbackOpen.length > 0) {
+        const topEl = fallbackOpen[fallbackOpen.length - 1];
+        if (typeof window.stopVoiceDictationIfActive === 'function') {
+            window.stopVoiceDictationIfActive();
+        }
+        topEl.classList.remove('open');
+        _syncScrollAfterModalClose();
+        return true;
+    }
+
+    return false;
+}
+
+function _runBackgroundSyncAndChecks(sourceLabel = 'sync') {
+    if (typeof dataManager === 'undefined' || !dataManager) return;
+
+    if (typeof dataManager.flushPendingClientSync === 'function') {
+        dataManager.flushPendingClientSync().then(res => {
+            const syncedCount = (res && (res.flushed || res.synced)) || 0;
+            if (syncedCount > 0) {
+                console.log(`[${sourceLabel}] Subidos automáticamente ${syncedCount} cambios pendientes de clientes a Drive.`);
+            }
+        }).catch(err => console.warn(`[${sourceLabel}] Sincronización de clientes aplazada:`, err));
+    }
+    if (typeof dataManager.flushPendingProspectSync === 'function') {
+        try {
+            const prosSync = dataManager.flushPendingProspectSync();
+            if (prosSync && typeof prosSync.then === 'function') {
+                prosSync.then(res => {
+                    if (res && res.pushed) {
+                        console.log(`[${sourceLabel}] Subidos automáticamente posibles clientes pendientes a Drive.`);
+                    }
+                }).catch(err => console.warn(`[${sourceLabel}] Sincronización de posibles clientes aplazada:`, err));
+            }
+        } catch (err) {
+            console.warn(`[${sourceLabel}] Error iniciando sincronización de posibles clientes:`, err);
+        }
+    }
+    if (typeof dataManager.checkAndAutoFillSales === 'function') {
+        dataManager.checkAndAutoFillSales().catch(err => {
+            console.warn(`[${sourceLabel}] Autorrelleno mensual aplazado:`, err);
+        });
+    }
+    if (typeof dataManager.checkAndAutoGenerateAnnualSummary === 'function') {
+        dataManager.checkAndAutoGenerateAnnualSummary().catch(err => {
+            console.warn(`[${sourceLabel}] Resumen anual automático aplazado:`, err);
+        });
+    }
+}
+
+// Escuchar el botón/gesto de retroceso de Android
 window.addEventListener('popstate', () => {
+    if (_tryCloseTopModalForBack()) {
+        const hash = window.currentView && window.currentView !== 'dash' ? ('#' + window.currentView) : '';
+        try {
+            history.pushState({ view: window.currentView || 'dash' }, '', hash || window.location.pathname);
+        } catch (e) {
+            console.warn('No se pudo resincronizar el historial tras cerrar modal:', e);
+        }
+        return;
+    }
+
     if (window.currentView !== 'dash') {
+        if (window.currentView === 'mapa' && typeof window.destroyLeafletMap === 'function') {
+            window.destroyLeafletMap();
+        }
+        if (typeof window.stopVoiceDictationIfActive === 'function') {
+            window.stopVoiceDictationIfActive();
+        }
         if (typeof renderDash === 'function') renderDash(true);
+    }
+});
+
+// Captura global de promesas rechazadas no manejadas
+window.addEventListener('unhandledrejection', (event) => {
+    console.warn('[App] Promesa rechazada no capturada:', event?.reason || event);
+});
+
+// Al volver a primer plano en Android (tras WhatsApp, Maps, cámara o cambio de día/mes)
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    _runBackgroundSyncAndChecks('primer plano');
+    if (window._swReg && typeof window._swReg.update === 'function') {
+        window._swReg.update().catch(err => console.warn('[SW] Error comprobando actualización:', err));
     }
 });
 
 // Escuchar cuando el móvil recupera la cobertura (3G/4G/5G/Wi-Fi) en ruta
 window.addEventListener('online', () => {
     console.log("Cobertura recuperada: revisando cola de cambios pendientes...");
-    if (typeof dataManager !== 'undefined' && typeof dataManager.flushPendingClientSync === 'function') {
-        dataManager.flushPendingClientSync().then(res => {
-            if (res && res.flushed > 0) {
-                console.log(`Se han subido automáticamente ${res.flushed} cambios pendientes a Google Drive al recuperar cobertura.`);
-            }
-        }).catch(err => console.warn("Intento de sincronización tras recuperar red aplazado:", err));
-    }
-    if (typeof dataManager !== 'undefined' && typeof dataManager.flushPendingProspectSync === 'function') {
-        try {
-            const prosSync = dataManager.flushPendingProspectSync();
-            if (prosSync && typeof prosSync.then === 'function') {
-                prosSync.then(res => {
-                    if (res && res.pushed) {
-                        console.log("Se han subido automáticamente los posibles clientes pendientes a Google Drive al recuperar cobertura.");
-                    }
-                }).catch(err => console.warn("Intento de sincronización de posibles clientes aplazado:", err));
-            }
-        } catch (err) {
-            console.warn("Error al iniciar sincronización de posibles clientes:", err);
-        }
-    }
+    _runBackgroundSyncAndChecks('red recuperada');
 });
 
 window.updateHistoryState = updateHistoryState;
@@ -103,7 +240,6 @@ function showSwUpdateBanner(reg, targetWorker = null) {
     banner.className = 'sw-update-banner';
     banner.setAttribute('role', 'status');
     banner.setAttribute('aria-live', 'polite');
-    banner.style.zIndex = '4000';
 
     banner.innerHTML = [
         '<div class="sw-update-text">',
@@ -135,6 +271,12 @@ function showSwUpdateBanner(reg, targetWorker = null) {
             const worker = reg.waiting || targetWorker;
             if (worker) {
                 worker.postMessage({ type: 'SKIP_WAITING' });
+                setTimeout(() => {
+                    if (!window._swReloadingNow) {
+                        window._swReloadingNow = true;
+                        window.location.reload();
+                    }
+                }, 4000);
             } else {
                 window.location.reload();
             }
@@ -157,11 +299,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (refreshingForSw) return;
             if (!hadController && !window._swUpdateUserTriggered) return;
             refreshingForSw = true;
+            window._swReloadingNow = true;
             window.location.reload();
         });
 
         navigator.serviceWorker.register('./sw.js')
             .then(reg => {
+                window._swReg = reg;
                 console.log('[SW] Modo Offline activo:', reg.scope);
                 if (reg.waiting && navigator.serviceWorker.controller) {
                     showSwUpdateBanner(reg, reg.waiting);
@@ -179,8 +323,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             .catch(err => console.warn('[SW] No se pudo registrar el Service Worker:', err));
     }
 
-    // Intentar bloquear la orientación en vertical
-    if (screen.orientation && screen.orientation.lock) {
+    // Intentar bloquear la orientación en vertical solo en modo PWA instalada (standalone)
+    const isStandalone = window.matchMedia && window.matchMedia('(display-mode: standalone)').matches;
+    if (isStandalone && screen.orientation && screen.orientation.lock) {
         screen.orientation.lock('portrait').catch(err => {
             console.log("El bloqueo de orientación no es soportado o requiere interacción previa:", err);
         });
@@ -189,6 +334,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
         // 1. Inicializar Base de Datos Local
         await dataManager.init();
+
+        // 1a. Solicitar almacenamiento persistente en Android para evitar borrado automático de IndexedDB
+        if (navigator.storage && typeof navigator.storage.persist === 'function') {
+            navigator.storage.persist().catch(err => {
+                console.warn("No se pudo solicitar almacenamiento persistente:", err);
+            });
+        }
+
+        // 1b. Autorrelleno mensual de ventas (23 dic para Diciembre, día 1 feb-dic mes anterior, o enero si quedó pendiente dic)
+        if (typeof dataManager.checkAndAutoFillSales === 'function') {
+            try {
+                await dataManager.checkAndAutoFillSales();
+            } catch (autoFillErr) {
+                console.warn("No se pudo ejecutar el autorrelleno mensual de ventas:", autoFillErr);
+            }
+        }
 
         // 2. Iniciar programador de backups si está disponible
         if (typeof window.startBackupScheduler === 'function') {
@@ -210,12 +371,34 @@ document.addEventListener('DOMContentLoaded', async () => {
             }).catch(err => console.warn("No se pudo vaciar la cola de clientes al iniciar:", err));
         }
 
+        // 3c. En enero, generar y subir automáticamente a Drive el resumen del año cerrado (una sola vez)
+        if (dataManager && typeof dataManager.checkAndAutoGenerateAnnualSummary === 'function') {
+            dataManager.checkAndAutoGenerateAnnualSummary().then(res => {
+                if (res && res.triggered && res.success) {
+                    console.log(`Resumen anual automático subido a Drive: ${res.filename}`);
+                }
+            }).catch(err => console.warn("No se pudo generar el resumen anual automático:", err));
+        }
+
         // 4. Renderizar vista inicial (Dashboard)
         if (typeof renderDash === 'function') {
-            await renderDash().catch(err => {
+            try {
+                await renderDash();
+            } catch (err) {
                 console.error("Error al renderizar el Dashboard:", err);
+                const appContainer = document.getElementById('app');
+                if (appContainer) {
+                    appContainer.innerHTML = [
+                        '<div style="padding: 2rem; text-align: center;">',
+                            '<div style="color: #ef4444; font-size: 40px; margin-bottom: 1rem;">⚠️</div>',
+                            '<h2 style="color: #1e293b; font-weight: 800; margin-bottom: 0.5rem;">Error al cargar el Dashboard</h2>',
+                            '<p style="color: #64748b; font-size: 14px; margin-bottom: 1.5rem;">No se pudo mostrar la pantalla inicial. Pulsa reintentar.</p>',
+                            '<button type="button" onclick="window.location.reload()" style="background: #0284c7; color: white; border: none; padding: 12px 24px; border-radius: 12px; font-weight: 700; cursor: pointer; min-height: 44px;">Reintentar</button>',
+                        '</div>'
+                    ].join('');
+                }
                 hideSplashScreen();
-            });
+            }
             clearTimeout(splashSafetyTimer);
         } else {
             clearTimeout(splashSafetyTimer);

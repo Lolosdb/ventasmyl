@@ -61,6 +61,7 @@ function renderClientesTabBar(activeTab = 'clientes', prospectCount = null) {
 }
 
 async function renderClientes(isBack = false) {
+    window._pendingProspectConversion = null;
     if (!isBack) {
         _clientsVisibleLimit = CLIENTS_PAGE_SIZE;
         _selectedClientRegion = '';
@@ -369,10 +370,83 @@ function clearClientSearch() {
     clearSearchField('clientSearchInput', 'clearSearchBtn', () => filterClients(''));
 }
 
+function _syncClientBodyScroll() {
+    if (typeof window.syncModalBodyScroll === 'function') {
+        window.syncModalBodyScroll();
+        return;
+    }
+    const hasOpen = Boolean(document.querySelector('.modal-overlay.open, #navMenu.open'));
+    document.body.classList.toggle('no-scroll', hasOpen);
+    if (!hasOpen) document.body.style.overflow = '';
+}
+
+function _parseClientValidCoords(lat, lng) {
+    if (typeof window.parseValidCoords === 'function') {
+        return window.parseValidCoords(lat, lng);
+    }
+    const sLat = String(lat ?? '').trim().replace(',', '.');
+    const sLng = String(lng ?? '').trim().replace(',', '.');
+    if (!sLat || !sLng) return null;
+    const nLat = parseFloat(sLat);
+    const nLng = parseFloat(sLng);
+    if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) return null;
+    if (nLat < -90 || nLat > 90 || nLng < -180 || nLng > 180) return null;
+    if (nLat === 0 && nLng === 0) return null;
+    return { lat: nLat, lng: nLng };
+}
+
+function _extractClientPrimaryPhone(raw) {
+    if (typeof window.extractPrimaryPhone === 'function') {
+        return window.extractPrimaryPhone(raw);
+    }
+    let s = String(raw ?? '').trim();
+    if (!s) return '';
+    s = s.split(/[\/,;|]|\s+y\s+/i)[0] || '';
+    const hasLeadingPlus = s.trim().startsWith('+');
+    const digits = s.replace(/\D/g, '');
+    if (!digits) return '';
+    return (hasLeadingPlus ? '+' : '') + digits;
+}
+
+function _parseClientLocalDate(dateValue) {
+    if (!dateValue) return null;
+    if (dateValue instanceof Date) {
+        return Number.isNaN(dateValue.getTime()) ? null : new Date(dateValue.getFullYear(), dateValue.getMonth(), dateValue.getDate());
+    }
+    const raw = String(dateValue).trim();
+    if (!raw) return null;
+    const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) {
+        return new Date(parseInt(isoMatch[1], 10), parseInt(isoMatch[2], 10) - 1, parseInt(isoMatch[3], 10));
+    }
+    const esMatch = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (esMatch) {
+        return new Date(parseInt(esMatch[3], 10), parseInt(esMatch[2], 10) - 1, parseInt(esMatch[1], 10));
+    }
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function _getClientOrderTime(o) {
+    if (!o) return 0;
+    const d = _parseClientLocalDate(o.dateISO || o.date);
+    if (d) return d.getTime();
+    const y = parseInt(o.year, 10);
+    if (Number.isFinite(y) && y > 0) return new Date(y, 0, 1).getTime();
+    return 0;
+}
+
+function _getClientOrderYear(o) {
+    if (!o) return null;
+    const d = _parseClientLocalDate(o.dateISO || o.date);
+    if (d) return d.getFullYear();
+    const y = parseInt(o.year, 10);
+    return (Number.isFinite(y) && y > 0) ? y : null;
+}
+
 function formatShortOrderDate(dateValue) {
-    if (!dateValue) return '--/--/--';
-    const d = new Date(dateValue);
-    if (Number.isNaN(d.getTime())) return '--/--/--';
+    const d = _parseClientLocalDate(dateValue);
+    if (!d) return '--/--/--';
     const day = String(d.getDate()).padStart(2, '0');
     const month = String(d.getMonth() + 1).padStart(2, '0');
     const year = String(d.getFullYear()).slice(-2);
@@ -407,14 +481,14 @@ async function copyClientField(text, label, el) {
 }
 
 function openClientMapsRoute(lat, lng, fallbackQuery) {
-    const hasCoords = Boolean(lat && lng);
-    if (hasCoords) {
-        window.open(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(lat)},${encodeURIComponent(lng)}`, '_blank');
+    const coords = _parseClientValidCoords(lat, lng);
+    if (coords) {
+        window.open(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(coords.lat)},${encodeURIComponent(coords.lng)}`, '_blank', 'noopener,noreferrer');
         return;
     }
     const q = String(fallbackQuery || '').trim();
     if (q) {
-        window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`, '_blank');
+        window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`, '_blank', 'noopener,noreferrer');
     }
 }
 
@@ -430,13 +504,10 @@ async function openClientDetailModal(clientCode) {
     const orders = await dataManager.getOrders();
     const clientOrders = orders
         .filter(o => dataManager.isOrderForClient(o, client))
-        .sort((a, b) => new Date(b.dateISO) - new Date(a.dateISO));
+        .sort((a, b) => _getClientOrderTime(b) - _getClientOrderTime(a));
 
     const currentYear = new Date().getFullYear();
-    const currentYearOrders = clientOrders.filter(o => {
-        const d = new Date(o.dateISO);
-        return !Number.isNaN(d.getTime()) && d.getFullYear() === currentYear;
-    });
+    const currentYearOrders = clientOrders.filter(o => _getClientOrderYear(o) === currentYear);
     const currentYearOrdersCount = currentYearOrders.length;
     const currentYearTotalAmount = Math.round(
         currentYearOrders.reduce((sum, o) => sum + (parseFloat(o.amount) || 0), 0)
@@ -461,7 +532,7 @@ async function openClientDetailModal(clientCode) {
             }
 
             const formattedAmount = Math.round(parseFloat(o.amount) || 0).toLocaleString('de-DE') + ' €';
-            const formattedDate = formatShortOrderDate(o.dateISO);
+            const formattedDate = formatShortOrderDate(o.dateISO || o.date);
 
             return `
                 <div class="cd-history-row">
@@ -479,10 +550,10 @@ async function openClientDetailModal(clientCode) {
     const codeJsAttr = _jsClientArg(client.code || '');
     const lastVisitFormatted = client.lastVisitDate ? formatShortOrderDate(client.lastVisitDate) : '';
 
-    const cleanPhone1 = String(client.phone || '').replace(/[^\d+]/g, '');
-    const cleanPhone2 = String(client.phone2 || '').replace(/[^\d+]/g, '');
-    const cleanWa1 = String(client.phone || '').replace(/\D/g, '');
-    const cleanWa2 = String(client.phone2 || '').replace(/\D/g, '');
+    const cleanPhone1 = _extractClientPrimaryPhone(client.phone);
+    const cleanPhone2 = _extractClientPrimaryPhone(client.phone2);
+    const cleanWa1 = cleanPhone1.replace(/\D/g, '');
+    const cleanWa2 = cleanPhone2.replace(/\D/g, '');
     const hasPhone1 = /\d{6,}/.test(cleanWa1);
     const hasPhone2 = /\d{6,}/.test(cleanWa2);
     const primaryCallPhone = hasPhone1 ? cleanPhone1 : (hasPhone2 ? cleanPhone2 : '');
@@ -500,9 +571,10 @@ async function openClientDetailModal(clientCode) {
     const mapsFallbackQuery = [client.address, cleanCp, cleanLocation, cleanProvince]
         .filter(Boolean)
         .join(', ');
-    const hasMapsTarget = Boolean((client.lat && client.lng) || mapsFallbackQuery);
-    const rawLat = String(client.lat || '');
-    const rawLng = String(client.lng || '');
+    const validCoords = _parseClientValidCoords(client.lat, client.lng);
+    const hasMapsTarget = Boolean(validCoords || mapsFallbackQuery);
+    const rawLat = validCoords ? String(validCoords.lat) : '';
+    const rawLng = validCoords ? String(validCoords.lng) : '';
 
     const savedNoteText = String(client.notes || '').trim();
     const hasSavedNotes = savedNoteText.length > 0;
@@ -773,12 +845,27 @@ async function openClientDetailModal(clientCode) {
     `;
 
     modal.classList.add('open');
-    document.body.classList.add('no-scroll');
+    _syncClientBodyScroll();
 }
 
 function closeClientDetailModal() {
-    document.getElementById('clientDetailModal').classList.remove('open');
-    document.body.classList.remove('no-scroll');
+    const modal = document.getElementById('clientDetailModal');
+    if (modal) modal.classList.remove('open');
+    _syncClientBodyScroll();
+}
+
+if (!window._pendingProspectPopstateBound) {
+    window._pendingProspectPopstateBound = true;
+    window.addEventListener('popstate', () => {
+        window._pendingProspectConversion = null;
+        const banner = document.getElementById('ncProspectConversionBanner');
+        if (banner) banner.style.display = 'none';
+        const newModal = document.getElementById('newClientModal');
+        if (newModal && newModal.classList.contains('open')) {
+            newModal.classList.remove('open');
+        }
+        _syncClientBodyScroll();
+    });
 }
 
 function closeNewClientModal() {
@@ -787,9 +874,10 @@ function closeNewClientModal() {
     const banner = document.getElementById('ncProspectConversionBanner');
     if (banner) banner.style.display = 'none';
     window._pendingProspectConversion = null;
+    _syncClientBodyScroll();
 }
 
-async function openNewClientModal(code = null, prefill = null) {
+async function openNewClientModal(code = null, prefill = null, options = {}) {
     injectClientModals();
     const modal = document.getElementById('newClientModal');
     const detailModal = document.getElementById('clientDetailModal');
@@ -806,8 +894,12 @@ async function openNewClientModal(code = null, prefill = null) {
     const conversionBanner = document.getElementById('ncProspectConversionBanner');
     if (conversionBanner) conversionBanner.style.display = 'none';
 
-    if (code) {
+    const keepPendingProspect = Boolean(options && options.keepPendingProspect);
+    if (code || !keepPendingProspect) {
         window._pendingProspectConversion = null;
+    }
+
+    if (code) {
         const client = await dataManager.getClientByCode(code);
         if (!client) {
             alert('Cliente no encontrado');
@@ -836,7 +928,9 @@ async function openNewClientModal(code = null, prefill = null) {
         form.dataset.isEdit = 'false';
         modal.querySelector('h2').textContent = 'Nuevo Cliente';
 
-        const pendingPrefill = prefill || window._pendingProspectConversion || null;
+        const pendingPrefill = keepPendingProspect
+            ? (prefill || window._pendingProspectConversion || null)
+            : null;
         if (pendingPrefill && typeof pendingPrefill === 'object') {
             window._pendingProspectConversion = pendingPrefill;
             if (conversionBanner) {
@@ -868,10 +962,14 @@ async function openNewClientModal(code = null, prefill = null) {
     else if (typeof window.enhanceClearableInputs === 'function') window.enhanceClearableInputs(modal);
 
     modal.classList.add('open');
-    setTimeout(() => {
-        const codeInput = document.getElementById('ncCode');
-        if (codeInput) codeInput.focus();
-    }, 150);
+    _syncClientBodyScroll();
+    if (!code) {
+        setTimeout(() => {
+            if (!modal.classList.contains('open')) return;
+            const codeInput = document.getElementById('ncCode');
+            if (codeInput) codeInput.focus();
+        }, 150);
+    }
 }
 
 async function saveNewClient() {
@@ -880,8 +978,8 @@ async function saveNewClient() {
     const originalCode = form.dataset.originalCode;
     
     const data = {
-        code: document.getElementById('ncCode').value,
-        name: document.getElementById('ncName').value,
+        code: String(document.getElementById('ncCode').value || '').trim(),
+        name: String(document.getElementById('ncName').value || '').trim(),
         nif: document.getElementById('ncNIF').value,
         phone: document.getElementById('ncPhone').value,
         phone2: document.getElementById('ncPhone2').value,
@@ -905,30 +1003,52 @@ async function saveNewClient() {
     btn.disabled = true;
 
     try {
+        const existingClients = await dataManager.getClients();
+        const targetCodeLower = data.code.toLowerCase();
+        const originalCodeLower = String(originalCode || '').trim().toLowerCase();
+        const duplicateClient = (Array.isArray(existingClients) ? existingClients : []).find(c => {
+            const cCodeLower = String(c && c.code !== undefined && c.code !== null ? c.code : '').trim().toLowerCase();
+            if (!cCodeLower) return false;
+            if (isEdit && cCodeLower === originalCodeLower) return false;
+            return cCodeLower === targetCodeLower;
+        });
+        if (duplicateClient) {
+            alert(`Ya existe un cliente con el código "${data.code}" (${duplicateClient.name || 'sin nombre'}). No se ha sobrescrito.`);
+            return;
+        }
+
         const filename = 'Clientes_CON_COORDENADAS.xlsx';
         const scriptUrl = getClientScriptUrl();
         let res;
         if (isEdit) res = await dataManager.updateClientInDrive(scriptUrl, filename, originalCode, data);
         else res = await dataManager.saveNewClientToDrive(scriptUrl, filename, data);
 
-        if (res.success) {
+        if (res && res.success) {
             const pendingConversion = !isEdit ? window._pendingProspectConversion : null;
             if (pendingConversion && pendingConversion.prospectId) {
+                let prospectDeleted = false;
                 try {
                     if (typeof dataManager.deleteProspect === 'function') {
-                        await dataManager.deleteProspect(pendingConversion.prospectId);
+                        const delRes = await dataManager.deleteProspect(pendingConversion.prospectId);
+                        prospectDeleted = !(delRes && delRes.success === false);
                     }
                 } catch (delErr) {
                     console.warn('No se pudo eliminar el posible cliente tras la conversión:', delErr);
+                    prospectDeleted = false;
                 }
                 window._pendingProspectConversion = null;
-                if (typeof window.showToast === 'function') {
-                    window.showToast('Posible cliente convertido y movido a Clientes');
-                }
-                if (res.warning) {
-                    alert("⚠️ " + res.warning + "\n\nEl posible cliente se ha convertido y movido a Clientes.");
+                if (prospectDeleted) {
+                    if (typeof window.showToast === 'function') {
+                        window.showToast('Posible cliente convertido y movido a Clientes');
+                    }
+                    if (res.warning) {
+                        alert("⚠️ " + res.warning + "\n\nEl posible cliente se ha convertido y movido a Clientes.");
+                    } else {
+                        alert("Cliente guardado. El posible cliente se ha convertido y movido a Clientes.");
+                    }
                 } else {
-                    alert("Cliente guardado. El posible cliente se ha convertido y movido a Clientes.");
+                    const msg = "Cliente creado, pero no se pudo eliminar automáticamente el posible cliente: bórralo manualmente en Posibles.";
+                    alert(res.warning ? `⚠️ ${res.warning}\n\n${msg}` : msg);
                 }
             } else {
                 if (!isEdit) window._pendingProspectConversion = null;
@@ -941,7 +1061,9 @@ async function saveNewClient() {
             closeNewClientModal();
             closeClientDetailModal();
             refreshOriginViewAfterClientChange();
-        } else alert("Error: " + res.message);
+        } else {
+            alert((res && res.duplicate) ? res.message : ("Error: " + ((res && res.message) || 'No se pudo guardar el cliente')));
+        }
     } catch (e) {
         alert("Error de conexión al guardar el cliente: " + e.message);
     } finally {
@@ -1070,7 +1192,7 @@ async function handleDriveImport(btnEl = null) {
             }
         }
     } catch (e) {
-        alert("Error de conexión");
+        alert("Error de conexión" + (e && e.message ? ": " + e.message : ""));
     } finally {
         if (btn) {
             btn.innerHTML = originalText;
@@ -1172,7 +1294,7 @@ function injectClientModals() {
                             <div class="grid grid-cols-2 gap-3 mb-3">
                                 <div>
                                     <label class="pro-field-label">Código *</label>
-                                    <input type="text" id="ncCode" class="pro-clean-input" style="margin-bottom: 0;" inputmode="numeric" pattern="[0-9]*" placeholder="Ej: 1234" required>
+                                    <input type="text" id="ncCode" class="pro-clean-input" style="margin-bottom: 0;" inputmode="numeric" placeholder="Ej: 1234" required>
                                 </div>
                                 <div>
                                     <label class="pro-field-label">NIF / DNI</label>
@@ -1196,11 +1318,11 @@ function injectClientModals() {
                             <div class="grid grid-cols-2 gap-3 mb-3">
                                 <div>
                                     <label class="pro-field-label">Teléfono Principal</label>
-                                    <input type="text" id="ncPhone" class="pro-clean-input" style="margin-bottom: 0;" inputmode="numeric" placeholder="600000000">
+                                    <input type="tel" id="ncPhone" class="pro-clean-input" style="margin-bottom: 0;" inputmode="tel" placeholder="600000000">
                                 </div>
                                 <div>
                                     <label class="pro-field-label">Teléfono Secundario</label>
-                                    <input type="text" id="ncPhone2" class="pro-clean-input" style="margin-bottom: 0;" inputmode="numeric" placeholder="Opcional">
+                                    <input type="tel" id="ncPhone2" class="pro-clean-input" style="margin-bottom: 0;" inputmode="tel" placeholder="Opcional">
                                 </div>
                             </div>
                             <div class="mb-3">
@@ -1264,7 +1386,7 @@ function injectClientModals() {
                                     <span class="material-icons-round">my_location</span>
                                     <span>Coordenadas GPS</span>
                                 </div>
-                                <button type="button" class="pro-btn-gps-route" onclick="getCurrentCoordinates()">
+                                <button type="button" id="ncCaptureGpsBtn" class="pro-btn-gps-route" onclick="getCurrentCoordinates()">
                                     <span class="material-icons-round" style="font-size: 15px;">gps_fixed</span>
                                     <span>Capturar mi GPS actual</span>
                                 </button>
@@ -1272,17 +1394,17 @@ function injectClientModals() {
                             <div class="grid grid-cols-2 gap-3">
                                 <div>
                                     <label class="pro-field-label">Latitud</label>
-                                    <input type="text" id="ncLat" class="pro-clean-input" style="margin-bottom: 0;" placeholder="43.xxxx">
+                                    <input type="text" id="ncLat" class="pro-clean-input" style="margin-bottom: 0;" inputmode="decimal" placeholder="43.xxxx">
                                 </div>
                                 <div>
                                     <label class="pro-field-label">Longitud</label>
-                                    <input type="text" id="ncLng" class="pro-clean-input" style="margin-bottom: 0;" placeholder="-5.xxxx">
+                                    <input type="text" id="ncLng" class="pro-clean-input" style="margin-bottom: 0;" inputmode="decimal" placeholder="-5.xxxx">
                                 </div>
                             </div>
                         </div>
                     </div>
 
-                    <div style="background: #ffffff; border-top: 1px solid #e2e8f0; display: grid; grid-template-columns: 1fr 1.3fr; gap: 10px; padding: 14px 16px;">
+                    <div class="pro-client-modal-footer" style="background: var(--bg-card, #ffffff); border-top: 1px solid var(--border-color, #e2e8f0); display: grid; grid-template-columns: 1fr 1.3fr; gap: 10px; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); flex-shrink: 0;">
                         <button type="button" class="pro-btn-secondary-action" onclick="closeNewClientModal()">
                             <span class="material-icons-round">close</span>
                             <span>Cancelar</span>
@@ -1308,21 +1430,57 @@ function injectClientModals() {
 
 function getCurrentCoordinates() {
     if (!navigator.geolocation) return alert("GPS no disponible");
-    navigator.geolocation.getCurrentPosition(p => {
+    const btn = document.getElementById('ncCaptureGpsBtn');
+    if (btn && btn.disabled) return;
+    const prevHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="material-icons-round animate-spin" style="font-size: 15px;">sync</span><span>Localizando...</span>';
+    }
+    const restoreBtn = () => {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = prevHtml;
+        }
+    };
+    const onSuccess = (p) => {
         const latEl = document.getElementById('ncLat');
         const lngEl = document.getElementById('ncLng');
-        if (latEl) { latEl.value = p.coords.latitude; latEl.dispatchEvent(new Event('input', { bubbles: true })); }
-        if (lngEl) { lngEl.value = p.coords.longitude; lngEl.dispatchEvent(new Event('input', { bubbles: true })); }
-    }, e => alert("Error GPS: " + e.message), { enableHighAccuracy: true });
+        if (latEl) { latEl.value = p.coords.latitude.toFixed(6); latEl.dispatchEvent(new Event('input', { bubbles: true })); }
+        if (lngEl) { lngEl.value = p.coords.longitude.toFixed(6); lngEl.dispatchEvent(new Event('input', { bubbles: true })); }
+        restoreBtn();
+        if (typeof window.showToast === 'function') window.showToast('Ubicación GPS capturada');
+    };
+    navigator.geolocation.getCurrentPosition(
+        onSuccess,
+        () => {
+            navigator.geolocation.getCurrentPosition(
+                onSuccess,
+                (e) => {
+                    restoreBtn();
+                    alert("Error GPS: " + (e && e.message ? e.message : 'No se pudo obtener la ubicación'));
+                },
+                { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
+            );
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
+    );
 }
 
 function handleFormNavigation(event) {
     if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
         const form = event.target.form;
-        const index = Array.prototype.indexOf.call(form, event.target);
-        if (form.elements[index + 1]) {
+        if (!form) return;
+        const index = Array.prototype.indexOf.call(form.elements, event.target);
+        for (let i = index + 1; i < form.elements.length; i++) {
+            const next = form.elements[i];
+            if (!next || next.disabled) continue;
+            const tag = next.tagName;
+            const type = String(next.type || '').toLowerCase();
+            if (tag === 'BUTTON' || type === 'button' || type === 'submit' || type === 'reset' || type === 'hidden') continue;
             event.preventDefault();
-            form.elements[index + 1].focus();
+            next.focus();
+            return;
         }
     }
 }
@@ -1351,7 +1509,11 @@ function setQuickVisitAlertOffset(days, btnEl) {
 
     const d = new Date();
     if (days === 30) {
+        const origDay = d.getDate();
+        d.setDate(1);
         d.setMonth(d.getMonth() + 1);
+        const maxDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+        d.setDate(Math.min(origDay, maxDay));
     } else {
         d.setDate(d.getDate() + days);
     }
@@ -1367,67 +1529,100 @@ function syncQuickVisitOffsetHighlight() {
 }
 
 async function confirmClientVisitCheckIn(clientCode) {
+    const btn = document.querySelector('#quickVisitBox .pro-btn-confirm-visit');
+    if (btn && btn.disabled) return;
+
     const noteEl = document.getElementById('clientVisitNoteInput');
     const alertEl = document.getElementById('clientVisitAlertDateInput');
     const note = noteEl ? noteEl.value.trim() : '';
     const alertDate = alertEl ? alertEl.value.trim() : '';
 
-    const res = await dataManager.recordClientVisit(clientCode, note, null, alertDate);
-    if (res.success) {
-        // Limpiar caja y fecha para permitir añadir múltiples notas seguidas
-        if (noteEl) {
-            noteEl.value = '';
-            noteEl.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-        if (alertEl) alertEl.value = '';
-        syncQuickVisitOffsetHighlight();
+    if (btn) btn.disabled = true;
+    try {
+        const res = await dataManager.recordClientVisit(clientCode, note, null, alertDate);
+        if (res && res.success) {
+            const cachedItem = _allClientesCache.find(it => String(it.client?.code || '') === String(clientCode));
+            if (cachedItem && res.client) {
+                cachedItem.client.lastVisitDate = res.client.lastVisitDate;
+                cachedItem.client.lastVisitNote = res.client.lastVisitNote;
+            }
+            // Limpiar caja y fecha para permitir añadir múltiples notas seguidas
+            if (noteEl) {
+                noteEl.value = '';
+                noteEl.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            if (alertEl) alertEl.value = '';
+            syncQuickVisitOffsetHighlight();
 
-        const savedEl = document.getElementById('quickVisitSavedMsg');
-        if (savedEl) {
-            savedEl.textContent = alertDate
-                ? `✅ Visita guardada · Alerta programada para el ${formatShortOrderDate(alertDate)}`
-                : '✅ Visita guardada en Notas de visita';
-            savedEl.style.display = 'block';
-            clearTimeout(savedEl._hideTimer);
-            savedEl._hideTimer = setTimeout(() => { savedEl.style.display = 'none'; }, 3500);
-        }
+            const savedEl = document.getElementById('quickVisitSavedMsg');
+            if (savedEl) {
+                savedEl.textContent = alertDate
+                    ? `✅ Visita guardada · Alerta programada para el ${formatShortOrderDate(alertDate)}`
+                    : '✅ Visita guardada en Notas de visita';
+                savedEl.style.display = 'block';
+                clearTimeout(savedEl._hideTimer);
+                savedEl._hideTimer = setTimeout(() => { savedEl.style.display = 'none'; }, 3500);
+            }
 
-        const bannerEl = document.getElementById('lastVisitInfoBanner');
-        const bannerTextEl = document.getElementById('lastVisitInfoBannerText');
-        if (bannerEl && bannerTextEl && res.client) {
-            const formattedDate = formatShortOrderDate(res.client.lastVisitDate);
-            const noteHtml = res.client.lastVisitNote
-                ? ` <span class="cd-visit-quote">· "${escapeClientHtml(res.client.lastVisitNote)}"</span>`
-                : '';
-            bannerTextEl.innerHTML = `<strong>Última visita:</strong> ${formattedDate}${noteHtml}`;
-            bannerEl.style.display = 'flex';
-        }
+            const bannerEl = document.getElementById('lastVisitInfoBanner');
+            const bannerTextEl = document.getElementById('lastVisitInfoBannerText');
+            if (bannerEl && bannerTextEl && res.client) {
+                const formattedDate = formatShortOrderDate(res.client.lastVisitDate);
+                const noteHtml = res.client.lastVisitNote
+                    ? ` <span class="cd-visit-quote">· "${escapeClientHtml(res.client.lastVisitNote)}"</span>`
+                    : '';
+                bannerTextEl.innerHTML = `<strong>Última visita:</strong> ${formattedDate}${noteHtml}`;
+                bannerEl.style.display = 'flex';
+            }
 
-        if (window.currentView === 'clientes') renderClientes(true);
-        else if (window.currentView === 'dash' && typeof renderDash === 'function') renderDash(true);
-    } else {
-        alert("No se pudo registrar la visita: " + (res.message || ''));
+            if (window.currentView === 'clientes') renderClientes(true);
+            else if (window.currentView === 'dash' && typeof renderDash === 'function') renderDash(true);
+        } else {
+            alert("No se pudo registrar la visita: " + ((res && res.message) || 'error desconocido'));
+        }
+    } catch (e) {
+        console.error('Error registrando visita:', e);
+        alert("Error al registrar la visita: " + (e && e.message ? e.message : e));
+    } finally {
+        if (btn) btn.disabled = false;
     }
 }
 
+let _quickCheckInBusy = false;
 async function quickCheckInVisit(clientCode) {
     if (typeof window.openIdeasQuickVisitModal === 'function') {
         return window.openIdeasQuickVisitModal(clientCode, null);
     }
-    const client = await dataManager.getClientByCode(clientCode);
-    if (!client) return alert('Cliente no encontrado');
-    const res = await dataManager.recordClientVisit(clientCode, '');
-    if (res && res.success) {
-        if (window.showToast) {
-            window.showToast(`👁️ Visita registrada: ${client.name}`);
+    if (_quickCheckInBusy) return;
+    _quickCheckInBusy = true;
+    try {
+        const client = await dataManager.getClientByCode(clientCode);
+        if (!client) return alert('Cliente no encontrado');
+        const res = await dataManager.recordClientVisit(clientCode, '');
+        if (res && res.success) {
+            const cachedItem = _allClientesCache.find(it => String(it.client?.code || '') === String(clientCode));
+            if (cachedItem && res.client) {
+                cachedItem.client.lastVisitDate = res.client.lastVisitDate;
+                cachedItem.client.lastVisitNote = res.client.lastVisitNote;
+            }
+            if (window.showToast) {
+                window.showToast(`👁️ Visita registrada: ${client.name}`);
+            } else {
+                alert(`👁️ Visita de hoy registrada en la ficha de ${client.name}`);
+            }
+            if (window.currentView === 'mapa' && typeof renderMapa === 'function') {
+                renderMapa(true);
+            } else if (window.currentView === 'clientes' && typeof renderClientes === 'function') {
+                renderClientes(true);
+            }
         } else {
-            alert(`👁️ Visita de hoy registrada en la ficha de ${client.name}`);
+            alert("No se pudo registrar la visita: " + ((res && res.message) || 'error desconocido'));
         }
-        if (window.currentView === 'mapa' && typeof renderMapa === 'function') {
-            renderMapa(true);
-        } else if (window.currentView === 'clientes' && typeof renderClientes === 'function') {
-            renderClientes(true);
-        }
+    } catch (e) {
+        console.error('Error en quickCheckInVisit:', e);
+        alert("Error al registrar la visita: " + (e && e.message ? e.message : e));
+    } finally {
+        _quickCheckInBusy = false;
     }
 }
 
@@ -1462,59 +1657,96 @@ async function saveQuickClientNotes(clientCode, isAutoFromVoice = false, source 
     const input = document.getElementById(inputId);
     if (!input) return;
 
+    const saveBtn = source === 'top'
+        ? document.querySelector('#clientPinnedNoteEdit .cd-notes-save-btn')
+        : document.getElementById('btnSaveQuickNotes');
+    if (saveBtn && saveBtn.disabled) return;
+
     const rawValue = input.value || '';
     const trimmed = rawValue.trim();
-    const res = await dataManager.saveClientQuickNotes(clientCode, rawValue);
-    if (!res.success) return;
 
-    const pinnedBar = document.getElementById('clientPinnedNoteBar');
-    const pinnedRead = document.getElementById('clientPinnedNoteRead');
-    const pinnedEdit = document.getElementById('clientPinnedNoteEdit');
-    const pinnedText = document.getElementById('clientPinnedNoteText');
-    const pinnedInput = document.getElementById('clientPinnedNotesInput');
-    const bottomSection = document.getElementById('clientBottomNotesSection');
-    const bottomInput = document.getElementById('clientQuickNotesInput');
-
-    if (pinnedInput) {
-        pinnedInput.value = rawValue;
-        pinnedInput.dataset.savedNotes = rawValue;
-    }
-    if (bottomInput) {
-        bottomInput.value = rawValue;
-        bottomInput.dataset.savedNotes = rawValue;
-    }
-
-    if (trimmed.length > 0) {
-        if (pinnedText) pinnedText.textContent = trimmed;
-        if (pinnedEdit) pinnedEdit.style.display = 'none';
-        if (pinnedRead) pinnedRead.style.display = 'flex';
-        if (pinnedBar) pinnedBar.style.display = 'block';
-        if (bottomSection) bottomSection.style.display = 'none';
-
-        const topBadge = document.getElementById('pinnedNoteSavedStatus');
-        if (topBadge) {
-            topBadge.textContent = isAutoFromVoice
-                ? '🎙️ Dictado guardado en nota fija'
-                : '✅ Nota fija guardada';
-            topBadge.style.display = 'block';
-            setTimeout(() => { topBadge.style.display = 'none'; }, 3000);
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+        const res = await dataManager.saveClientQuickNotes(clientCode, rawValue);
+        if (!res || !res.success) {
+            alert("No se pudo guardar la nota fija: " + ((res && res.message) || 'error desconocido'));
+            return;
         }
-    } else {
-        if (pinnedText) pinnedText.textContent = '';
-        if (pinnedEdit) pinnedEdit.style.display = 'none';
-        if (pinnedRead) pinnedRead.style.display = 'flex';
-        if (pinnedBar) pinnedBar.style.display = 'none';
-        if (bottomSection) bottomSection.style.display = 'flex';
 
-        const bottomBadge = document.getElementById('quickNotesSavedStatus');
-        if (bottomBadge) {
-            bottomBadge.textContent = '✅ Nota borrada de la ficha';
-            bottomBadge.style.display = 'block';
-            setTimeout(() => { bottomBadge.style.display = 'none'; }, 3000);
+        const cachedItem = _allClientesCache.find(it => String(it.client?.code || '') === String(clientCode));
+        if (cachedItem && cachedItem.client) {
+            cachedItem.client.notes = rawValue;
         }
-        if (typeof window.showToast === 'function') {
-            window.showToast('Nota fija eliminada de la ficha');
+        // Sincronizar icono push_pin en el listado visible si está renderizado
+        const cardTops = document.querySelectorAll('.pro-client-item');
+        cardTops.forEach(card => {
+            if (String(card.dataset.clientCode || '') !== String(clientCode)) return;
+            const top = card.querySelector('.pro-client-item-top');
+            if (!top) return;
+            const existingPin = top.querySelector('.pro-client-note-pin');
+            if (trimmed.length > 0 && !existingPin) {
+                top.insertAdjacentHTML('beforeend', '<span class="material-icons-round pro-client-note-pin" title="Tiene nota fija">push_pin</span>');
+            } else if (trimmed.length === 0 && existingPin) {
+                existingPin.remove();
+            }
+        });
+
+        const pinnedBar = document.getElementById('clientPinnedNoteBar');
+        const pinnedRead = document.getElementById('clientPinnedNoteRead');
+        const pinnedEdit = document.getElementById('clientPinnedNoteEdit');
+        const pinnedText = document.getElementById('clientPinnedNoteText');
+        const pinnedInput = document.getElementById('clientPinnedNotesInput');
+        const bottomSection = document.getElementById('clientBottomNotesSection');
+        const bottomInput = document.getElementById('clientQuickNotesInput');
+
+        if (pinnedInput) {
+            pinnedInput.value = rawValue;
+            pinnedInput.dataset.savedNotes = rawValue;
         }
+        if (bottomInput) {
+            bottomInput.value = rawValue;
+            bottomInput.dataset.savedNotes = rawValue;
+        }
+
+        if (trimmed.length > 0) {
+            if (pinnedText) pinnedText.textContent = trimmed;
+            if (pinnedEdit) pinnedEdit.style.display = 'none';
+            if (pinnedRead) pinnedRead.style.display = 'flex';
+            if (pinnedBar) pinnedBar.style.display = 'block';
+            if (bottomSection) bottomSection.style.display = 'none';
+
+            const topBadge = document.getElementById('pinnedNoteSavedStatus');
+            if (topBadge) {
+                topBadge.textContent = isAutoFromVoice
+                    ? '🎙️ Dictado guardado en nota fija'
+                    : '✅ Nota fija guardada';
+                topBadge.style.display = 'block';
+                clearTimeout(topBadge._hideTimer);
+                topBadge._hideTimer = setTimeout(() => { topBadge.style.display = 'none'; }, 3000);
+            }
+        } else {
+            if (pinnedText) pinnedText.textContent = '';
+            if (pinnedEdit) pinnedEdit.style.display = 'none';
+            if (pinnedRead) pinnedRead.style.display = 'flex';
+            if (pinnedBar) pinnedBar.style.display = 'none';
+            if (bottomSection) bottomSection.style.display = 'flex';
+
+            const bottomBadge = document.getElementById('quickNotesSavedStatus');
+            if (bottomBadge) {
+                bottomBadge.textContent = '✅ Nota borrada de la ficha';
+                bottomBadge.style.display = 'block';
+                clearTimeout(bottomBadge._hideTimer);
+                bottomBadge._hideTimer = setTimeout(() => { bottomBadge.style.display = 'none'; }, 3000);
+            }
+            if (typeof window.showToast === 'function') {
+                window.showToast('Nota fija eliminada de la ficha');
+            }
+        }
+    } catch (e) {
+        console.error('Error guardando nota fija:', e);
+        alert("Error al guardar la nota fija: " + (e && e.message ? e.message : e));
+    } finally {
+        if (saveBtn) saveBtn.disabled = false;
     }
 }
 

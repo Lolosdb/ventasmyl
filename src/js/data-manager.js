@@ -68,12 +68,21 @@ function getYearFromDate(dateStr) {
     const cleanDate = String(dateStr).trim();
     if (cleanDate.includes('-')) {
         const parts = cleanDate.split('-');
-        if (parts[0].length === 4) return parseInt(parts[0], 10);
-        if (parts[2] && parts[2].substring(0, 4).length === 4) return parseInt(parts[2].substring(0, 4), 10);
+        if (parts[0].length === 4) {
+            const y = parseInt(parts[0], 10);
+            return Number.isNaN(y) ? null : y;
+        }
+        if (parts[2] && parts[2].substring(0, 4).length === 4) {
+            const y = parseInt(parts[2].substring(0, 4), 10);
+            return Number.isNaN(y) ? null : y;
+        }
     }
     if (cleanDate.includes('/')) {
         const parts = cleanDate.split('/');
-        if (parts[2] && parts[2].substring(0, 4).length === 4) return parseInt(parts[2].substring(0, 4), 10);
+        if (parts[2] && parts[2].substring(0, 4).length === 4) {
+            const y = parseInt(parts[2].substring(0, 4), 10);
+            return Number.isNaN(y) ? null : y;
+        }
     }
     const d = new Date(cleanDate);
     return isNaN(d.getTime()) ? null : d.getFullYear();
@@ -87,12 +96,13 @@ function getMonthFromDate(dateStr) {
     const cleanDate = String(dateStr).trim();
     if (cleanDate.includes('-')) {
         const parts = cleanDate.split('-');
-        if (parts[0].length === 4) return parseInt(parts[1], 10) - 1; // YYYY-MM-DD
-        return parseInt(parts[1], 10) - 1; // Fallback
+        const m = parseInt(parts[1], 10) - 1;
+        return (!Number.isNaN(m) && m >= 0 && m <= 11) ? m : null;
     }
     if (cleanDate.includes('/')) {
         const parts = cleanDate.split('/');
-        return parseInt(parts[1], 10) - 1; // DD/MM/YYYY
+        const m = parseInt(parts[1], 10) - 1;
+        return (!Number.isNaN(m) && m >= 0 && m <= 11) ? m : null;
     }
     const d = new Date(cleanDate);
     return isNaN(d.getTime()) ? null : d.getMonth();
@@ -101,6 +111,10 @@ function getMonthFromDate(dateStr) {
 class DataManager {
     constructor() {
         this.db = new LocalDB();
+        this._annualSummaryInFlight = false;
+        this._clientSyncNeedsRetry = false;
+        this._clientSyncRetryArgs = null;
+        this._prospectSyncNeedsRetry = false;
     }
 
     async init() {
@@ -112,12 +126,16 @@ class DataManager {
         if (!goals) {
             await this.db.put('config', {
                 key: 'goals',
+                activeYear: currentYear,
                 ...this._getDefaultGoals()
             });
         }
 
         // Autorreparación segura si la edición de 2027 sobrescribió config.goals de 2026
         await this._repairGoals2027LeakIfNeeded(currentYear);
+
+        // Activar automáticamente los objetivos del año actual al cambiar de año (p.ej. 2026 -> 2027)
+        await this._ensureGoalsForCurrentYear(currentYear);
 
         // Auto-create current year if missing (e.g. first run on Jan 1st)
         const created = await this.ensureYearExists(currentYear);
@@ -382,6 +400,70 @@ class DataManager {
         return repaired;
     }
 
+    async _ensureGoalsForCurrentYear(currentYear) {
+        const targetYear = parseInt(currentYear, 10);
+        if (Number.isNaN(targetYear)) return false;
+
+        const [storedGoals, history] = await Promise.all([
+            this.db.get('config', 'goals'),
+            this.getGoalsHistory()
+        ]);
+
+        const currKey = String(targetYear);
+        const prevKey = String(targetYear - 1);
+        const snapCurr = (history[currKey] && history[currKey].data3) ? this._normalizeGoalsObject(history[currKey]) : null;
+        const snapPrev = (history[prevKey] && history[prevKey].data3) ? this._normalizeGoalsObject(history[prevKey]) : null;
+
+        if (!storedGoals || !storedGoals.data3) {
+            if (snapCurr) {
+                await this.db.put('config', { key: 'goals', activeYear: targetYear, ...snapCurr });
+                return true;
+            }
+            return false;
+        }
+
+        const storedYear = parseInt(storedGoals.activeYear, 10);
+        const hasValidStoredYear = !Number.isNaN(storedYear);
+        const normStored = this._normalizeGoalsObject(storedGoals);
+        const normStoredStr = JSON.stringify(normStored);
+
+        if (hasValidStoredYear && storedYear === targetYear) {
+            return false;
+        }
+
+        if (hasValidStoredYear && storedYear < targetYear) {
+            const storedYearKey = String(storedYear);
+            if (!history[storedYearKey] || !history[storedYearKey].data3) {
+                await this.saveGoalsSnapshot(storedYear, normStored);
+            }
+            if (snapCurr) {
+                await this.db.put('config', { key: 'goals', activeYear: targetYear, ...snapCurr });
+                console.log(`[Objetivos] Activados objetivos de ${currKey} desde goals_history (año ${storedYearKey} respaldado).`);
+                return true;
+            }
+            await this.db.put('config', { key: 'goals', activeYear: targetYear, ...normStored });
+            return true;
+        }
+
+        if (!hasValidStoredYear) {
+            // Migración desde versiones sin activeYear: solo promover goals_history[currKey]
+            // si hay certeza de que config.goals coincide con el snapshot del año anterior.
+            if (snapPrev && snapCurr && JSON.stringify(snapPrev) === normStoredStr && JSON.stringify(snapCurr) !== normStoredStr) {
+                await this.db.put('config', { key: 'goals', activeYear: targetYear, ...snapCurr });
+                console.log(`[Objetivos] Activados objetivos de ${currKey} desde goals_history (migración sin activeYear).`);
+                return true;
+            }
+            if (!snapCurr) {
+                await this.saveGoalsSnapshot(targetYear, normStored);
+            }
+            await this.db.put('config', { key: 'goals', activeYear: targetYear, ...normStored });
+            return true;
+        }
+
+        // Si storedYear > targetYear (reloj atrasado), no sobrescribir config.goals
+        return false;
+    }
+
     async getDetailedGoals(year = null) {
         const currentYear = new Date().getFullYear();
         const parsedYear = (year !== null && year !== undefined && year !== '') ? parseInt(year, 10) : currentYear;
@@ -396,8 +478,21 @@ class DataManager {
             return this._getZeroGoals();
         }
 
-        const stored = await this.db.get('config', 'goals');
-        if (stored && stored.data3) return stored;
+        let stored = await this.db.get('config', 'goals');
+        if (stored && stored.data3) {
+            const storedYear = parseInt(stored.activeYear, 10);
+            if (Number.isNaN(storedYear) || storedYear < currentYear) {
+                await this._ensureGoalsForCurrentYear(currentYear);
+                stored = await this.db.get('config', 'goals');
+            } else if (storedYear > currentYear) {
+                const history = await this.getGoalsHistory();
+                if (history[String(currentYear)] && history[String(currentYear)].data3) {
+                    return this._normalizeGoalsObject(history[String(currentYear)]);
+                }
+                return this._getDefaultGoals();
+            }
+            if (stored && stored.data3) return this._normalizeGoalsObject(stored);
+        }
 
         const history = await this.getGoalsHistory();
         if (history[String(currentYear)] && history[String(currentYear)].data3) {
@@ -415,17 +510,32 @@ class DataManager {
         const normalized = this._normalizeGoalsObject(goalsData);
 
         if (targetYear === currentYear) {
-            await this.db.put('config', { key: 'goals', ...normalized });
+            const existingStored = await this.db.get('config', 'goals');
+            const storedYear = existingStored ? parseInt(existingStored.activeYear, 10) : NaN;
+            if (!Number.isNaN(storedYear) && storedYear > currentYear) {
+                await this.saveGoalsSnapshot(currentYear, normalized);
+                return;
+            }
+            await this.db.put('config', { key: 'goals', activeYear: currentYear, ...normalized });
             await this.saveGoalsSnapshot(currentYear, normalized);
         } else {
-            // Antes de guardar otro año, asegurar snapshot del año actual para no perderlo
+            // Antes de guardar otro año, asegurar snapshot del año almacenado en config.goals para no perderlo
             const history = await this.getGoalsHistory();
-            if (!history[String(currentYear)] || !history[String(currentYear)].data3) {
-                const storedCurrent = await this.db.get('config', 'goals');
-                const currentSnapshot = (storedCurrent && storedCurrent.data3)
-                    ? this._normalizeGoalsObject(storedCurrent)
-                    : this._getDefaultGoals();
-                await this.saveGoalsSnapshot(currentYear, currentSnapshot);
+            const storedCurrent = await this.db.get('config', 'goals');
+            const storedYear = storedCurrent ? parseInt(storedCurrent.activeYear, 10) : NaN;
+            const hasValidStoredYear = !Number.isNaN(storedYear);
+            const backupYear = hasValidStoredYear ? storedYear : currentYear;
+
+            if (storedCurrent && storedCurrent.data3) {
+                if (backupYear !== targetYear && (!history[String(backupYear)] || !history[String(backupYear)].data3)) {
+                    await this.saveGoalsSnapshot(backupYear, this._normalizeGoalsObject(storedCurrent));
+                }
+            } else if (!history[String(currentYear)] || !history[String(currentYear)].data3) {
+                await this.saveGoalsSnapshot(currentYear, this._getDefaultGoals());
+            }
+
+            if (hasValidStoredYear && storedYear === targetYear) {
+                await this.db.put('config', { key: 'goals', activeYear: targetYear, ...normalized });
             }
             await this.saveGoalsSnapshot(targetYear, normalized);
         }
@@ -599,12 +709,49 @@ class DataManager {
         await this.savePendingClientOps([]);
     }
 
+    _clientOpKey(op) {
+        if (!op) return '';
+        const type = op.type || '';
+        const code = String(op.code || op.data?.code || '').trim();
+        const orig = String(op.originalCode || '').trim();
+        const ts = String(op.timestamp || '');
+        return `${type}|${orig}|${code}|${ts}`;
+    }
+
+    _clientSyncFingerprint(c) {
+        if (!c) return '';
+        return JSON.stringify({
+            code: String(c.code || '').trim(),
+            name: c.name || '',
+            nif: c.nif || '',
+            email: c.email || '',
+            address: c.address || '',
+            contact: c.contact || '',
+            location: c.location || '',
+            province: c.province || '',
+            cp: c.cp || '',
+            phone: c.phone || '',
+            phone2: c.phone2 || '',
+            schedule: c.schedule || '',
+            notes: c.notes || '',
+            lastVisitDate: c.lastVisitDate || '',
+            lastVisitNote: c.lastVisitNote || '',
+            visitHistory: Array.isArray(c.visitHistory) ? c.visitHistory : [],
+            _extraCols: Array.isArray(c._extraCols) ? c._extraCols : null,
+            lat: c.lat !== undefined && c.lat !== null ? c.lat : '',
+            lng: c.lng !== undefined && c.lng !== null ? c.lng : '',
+            updatedAt: c.updatedAt || ''
+        });
+    }
+
     /**
      * Sincroniza la cola pendiente con Google Drive en segundo plano (un único envío optimizado sin descargar el Excel)
      */
     async flushPendingClientSync(url = null, filename = 'Clientes_CON_COORDENADAS.xlsx') {
         if (this._isFlushingClientSync) {
-            return { success: false, busy: true, synced: 0, flushed: 0 };
+            this._clientSyncNeedsRetry = true;
+            this._clientSyncRetryArgs = { url, filename };
+            return { success: false, busy: true, queuedRetry: true, synced: 0, flushed: 0 };
         }
         const pending = await this.getPendingClientOps();
         if (pending.length === 0) {
@@ -618,17 +765,22 @@ class DataManager {
             return { success: false, offline: true, synced: 0, flushed: 0, pendingCount: pending.length };
         }
 
+        const opsSnapshot = pending.slice();
+        const snapshotKeys = new Set(opsSnapshot.map(op => this._clientOpKey(op)));
+
         this._isFlushingClientSync = true;
         try {
             const res = await this.syncAllClientsToDriveExcel(scriptUrl, filename);
             if (res.success) {
-                const count = pending.length;
-                await this.clearPendingClientOps();
-                console.log(`[Cola Sync] Sincronizados con éxito ${count} cambios pendientes con Google Drive.`);
+                const latestOps = await this.getPendingClientOps();
+                const remainingOps = latestOps.filter(op => !snapshotKeys.has(this._clientOpKey(op)));
+                await this.savePendingClientOps(remainingOps);
+                const count = opsSnapshot.length;
+                console.log(`[Cola Sync] Sincronizados con éxito ${count} cambios pendientes con Google Drive (${remainingOps.length} nuevos en cola).`);
                 if (typeof window !== 'undefined' && typeof window.onClientSyncQueueUpdated === 'function') {
-                    window.onClientSyncQueueUpdated(0);
+                    window.onClientSyncQueueUpdated(remainingOps.length);
                 }
-                return { success: true, synced: count, flushed: count, pendingCount: 0 };
+                return { success: true, synced: count, flushed: count, pendingCount: remainingOps.length };
             } else {
                 return { success: false, synced: 0, flushed: 0, message: res.message, pendingCount: pending.length };
             }
@@ -637,6 +789,15 @@ class DataManager {
             return { success: false, synced: 0, flushed: 0, message: err.message, pendingCount: pending.length };
         } finally {
             this._isFlushingClientSync = false;
+            if (this._clientSyncNeedsRetry) {
+                const retryArgs = this._clientSyncRetryArgs || {};
+                this._clientSyncNeedsRetry = false;
+                this._clientSyncRetryArgs = null;
+                setTimeout(() => {
+                    this.flushPendingClientSync(retryArgs.url || null, retryArgs.filename || 'Clientes_CON_COORDENADAS.xlsx')
+                        .catch(e => console.warn('[Cola Sync] Reintento automático aplazado:', e));
+                }, 0);
+            }
         }
     }
 
@@ -935,23 +1096,36 @@ class DataManager {
         try {
             const token = (typeof localStorage !== 'undefined') ? (localStorage.getItem('apps_script_token') || '').trim() : '';
             if (!token || !url) return url;
-            if (/[?&]token=/.test(url)) return url;
-            const sep = url.includes('?') ? '&' : '?';
-            return `${url}${sep}token=${encodeURIComponent(token)}`;
+            const parsed = new URL(url);
+            const host = String(parsed.hostname || '').toLowerCase();
+            const isGoogleHost = host === 'script.google.com' || host.endsWith('.script.google.com') ||
+                host === 'googleusercontent.com' || host.endsWith('.googleusercontent.com');
+            if (!isGoogleHost) return url;
+            if (parsed.searchParams.has('token')) return url;
+            parsed.searchParams.set('token', token);
+            return parsed.toString();
         } catch (_) {
             return url;
         }
     }
 
-    async _safeFetchJson(url, options = {}, timeoutMs = 15000) {
+    async _safeFetchJson(url, options = {}, timeoutMs = null) {
         const finalUrl = this._appendAuthToken(url);
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
         let timerId = null;
         const fetchOptions = { ...options };
+        const method = String(fetchOptions.method || 'GET').toUpperCase();
+        const effectiveTimeout = (timeoutMs !== null && timeoutMs !== undefined)
+            ? timeoutMs
+            : (method === 'POST' ? 40000 : 15000);
+
+        if (method === 'GET' && fetchOptions.cache === undefined) {
+            fetchOptions.cache = 'no-store';
+        }
 
         if (controller && !fetchOptions.signal) {
             fetchOptions.signal = controller.signal;
-            timerId = setTimeout(() => controller.abort(), timeoutMs);
+            timerId = setTimeout(() => controller.abort(), effectiveTimeout);
         }
 
         try {
@@ -973,7 +1147,7 @@ class DataManager {
             }
         } catch (err) {
             if (err && err.name === 'AbortError') {
-                throw new Error(`Tiempo de espera agotado (${Math.round(timeoutMs / 1000)}s) al conectar con Google Drive.`);
+                throw new Error(`Tiempo de espera agotado (${Math.round(effectiveTimeout / 1000)}s) al conectar con Google Drive.`);
             }
             throw err;
         } finally {
@@ -985,6 +1159,11 @@ class DataManager {
         try {
             if (!url) throw new Error("URL de Google Drive no configurada");
             const clients = await this.getClients();
+            const snapshotByCode = new Map();
+            clients.forEach(c => {
+                const codeKey = String(c?.code || '').trim();
+                if (codeKey) snapshotByCode.set(codeKey, this._clientSyncFingerprint(c));
+            });
             clients.sort((a, b) => {
                 const locA = (a.location || "").toString().toLowerCase().trim();
                 const locB = (b.location || "").toString().toLowerCase().trim();
@@ -1041,12 +1220,20 @@ class DataManager {
             });
 
             if (uploadJson.status === 'success' || uploadJson.success) {
-                // Limpiar bandera pendingSync en los clientes locales tras subida exitosa
-                const updatedLocal = clients.filter(c => c.pendingSync).map(c => {
-                    const copy = { ...c };
-                    delete copy.pendingSync;
-                    return copy;
-                });
+                // Releer clientes actuales para no sobrescribir cambios hechos durante la subida
+                const freshClients = await this.getClients();
+                const updatedLocal = freshClients
+                    .filter(c => {
+                        if (!c || !c.pendingSync) return false;
+                        const codeKey = String(c.code || '').trim();
+                        if (!snapshotByCode.has(codeKey)) return false;
+                        return this._clientSyncFingerprint(c) === snapshotByCode.get(codeKey);
+                    })
+                    .map(c => {
+                        const copy = { ...c };
+                        delete copy.pendingSync;
+                        return copy;
+                    });
                 if (updatedLocal.length > 0) {
                     await this.db.bulkPut('clients', updatedLocal);
                 }
@@ -1061,10 +1248,27 @@ class DataManager {
     }
 
     async saveNewClientToDrive(url, filename, newClientData) {
+        const trimmedCode = String(newClientData?.code || '').trim();
+        const trimmedName = String(newClientData?.name || '').trim();
+        if (!trimmedCode) {
+            return { success: false, message: 'El código de cliente es obligatorio.' };
+        }
+        if (!trimmedName) {
+            return { success: false, message: 'El nombre del cliente es obligatorio.' };
+        }
+        const existingByCode = await this.getClientByCode(trimmedCode);
+        if (existingByCode) {
+            return {
+                success: false,
+                duplicate: true,
+                message: `Ya existe un cliente con el código "${trimmedCode}" (${existingByCode.name || 'sin nombre'}).`
+            };
+        }
+
         const nowISO = new Date().toISOString();
         const clientRecord = {
-            code: String(newClientData.code || '').trim(),
-            name: String(newClientData.name || '').trim(),
+            code: trimmedCode,
+            name: trimmedName,
             nif: newClientData.nif || "",
             email: newClientData.email || "",
             address: newClientData.address || "",
@@ -1124,13 +1328,38 @@ class DataManager {
     }
 
     async updateClientInDrive(url, filename, originalCode, updatedData) {
-        const existingClient = await this.getClientByCode(originalCode);
-        const originalName = existingClient ? existingClient.name : '';
+        const origCodeStr = String(originalCode || '').trim();
+        const newCodeStr = String(updatedData?.code || '').trim();
+        const trimmedName = String(updatedData?.name || '').trim();
+        if (!newCodeStr) {
+            return { success: false, message: 'El código de cliente es obligatorio.' };
+        }
+        if (!trimmedName) {
+            return { success: false, message: 'El nombre del cliente es obligatorio.' };
+        }
+
+        const existingClient = await this.getClientByCode(origCodeStr);
+        if (!existingClient) {
+            return { success: false, message: `No se encontró el cliente con código "${origCodeStr}" para actualizar.` };
+        }
+
+        if (newCodeStr !== origCodeStr) {
+            const conflictClient = await this.getClientByCode(newCodeStr);
+            if (conflictClient) {
+                return {
+                    success: false,
+                    duplicate: true,
+                    message: `Ya existe un cliente con el código "${newCodeStr}" (${conflictClient.name || 'sin nombre'}).`
+                };
+            }
+        }
+
+        const originalName = existingClient.name || '';
         const nowISO = new Date().toISOString();
 
         const clientRecord = {
-            code: String(updatedData.code || '').trim(),
-            name: String(updatedData.name || '').trim(),
+            code: newCodeStr,
+            name: trimmedName,
             nif: updatedData.nif || "",
             email: updatedData.email || "",
             address: updatedData.address || "",
@@ -1141,21 +1370,20 @@ class DataManager {
             phone: updatedData.phone || "",
             phone2: updatedData.phone2 || "",
             schedule: updatedData.schedule || "",
-            notes: updatedData.notes !== undefined ? updatedData.notes : (existingClient?.notes || ""),
-            lastVisitDate: updatedData.lastVisitDate !== undefined ? updatedData.lastVisitDate : (existingClient?.lastVisitDate || ""),
-            lastVisitNote: updatedData.lastVisitNote !== undefined ? updatedData.lastVisitNote : (existingClient?.lastVisitNote || ""),
-            visitHistory: Array.isArray(updatedData.visitHistory) ? updatedData.visitHistory : (existingClient?.visitHistory || []),
-            _extraCols: Array.isArray(updatedData._extraCols) ? updatedData._extraCols : existingClient?._extraCols,
+            notes: updatedData.notes !== undefined ? updatedData.notes : (existingClient.notes || ""),
+            lastVisitDate: updatedData.lastVisitDate !== undefined ? updatedData.lastVisitDate : (existingClient.lastVisitDate || ""),
+            lastVisitNote: updatedData.lastVisitNote !== undefined ? updatedData.lastVisitNote : (existingClient.lastVisitNote || ""),
+            visitHistory: Array.isArray(updatedData.visitHistory) ? updatedData.visitHistory : (existingClient.visitHistory || []),
+            _extraCols: Array.isArray(updatedData._extraCols) ? updatedData._extraCols : existingClient._extraCols,
             lat: updatedData.lat,
             lng: updatedData.lng,
             pendingSync: true,
-            createdAt: existingClient?.createdAt || nowISO,
+            createdAt: existingClient.createdAt || nowISO,
             updatedAt: nowISO
         };
 
         // 1. Guardar inmediatamente en la BD local (IndexedDB): put primero para no perder datos si cambia el código
         try {
-            const origCodeStr = String(originalCode || '').trim();
             await this.db.put('clients', clientRecord);
             if (origCodeStr && origCodeStr !== clientRecord.code) {
                 await this.db.delete('clients', origCodeStr);
@@ -1209,7 +1437,9 @@ class DataManager {
         await this.enqueueClientSyncOp({ type: 'upsert', originalCode: client.code, data: updatedClient });
 
         // Sincronizar en segundo plano sin bloquear la UI
-        this.flushPendingClientSync().catch(() => {});
+        this.flushPendingClientSync().catch(err => {
+            console.warn('[Cola Sync] Error sincronizando notas rápidas en segundo plano:', err);
+        });
         return { success: true, client: updatedClient };
     }
 
@@ -1342,11 +1572,14 @@ class DataManager {
         return normalizeProspectRegion(province, location, explicitRegion);
     }
 
-    _normalizeProspectCoord(val) {
+    _normalizeProspectCoord(val, axis = null) {
         if (val === null || val === undefined || String(val).trim() === '') return '';
         const cleaned = String(val).trim().replace(',', '.');
         const num = Number(cleaned);
-        return Number.isFinite(num) ? num : '';
+        if (!Number.isFinite(num)) return '';
+        if (axis === 'lat' && (num < -90 || num > 90)) return '';
+        if (axis === 'lng' && (num < -180 || num > 180)) return '';
+        return num;
     }
 
     _normalizeProspectStatus(status) {
@@ -1410,8 +1643,8 @@ class DataManager {
             phone: src.phone !== undefined ? String(src.phone || '').trim() : String(base.phone || '').trim(),
             email: src.email !== undefined ? String(src.email || '').trim() : String(base.email || '').trim(),
             status,
-            lat: src.lat !== undefined ? this._normalizeProspectCoord(src.lat) : this._normalizeProspectCoord(base.lat),
-            lng: src.lng !== undefined ? this._normalizeProspectCoord(src.lng) : this._normalizeProspectCoord(base.lng),
+            lat: src.lat !== undefined ? this._normalizeProspectCoord(src.lat, 'lat') : this._normalizeProspectCoord(base.lat, 'lat'),
+            lng: src.lng !== undefined ? this._normalizeProspectCoord(src.lng, 'lng') : this._normalizeProspectCoord(base.lng, 'lng'),
             nextVisitDate,
             nextVisitNote: src.nextVisitNote !== undefined ? String(src.nextVisitNote || '').trim() : String(base.nextVisitNote || '').trim(),
             notesHistory,
@@ -1488,7 +1721,9 @@ class DataManager {
         });
 
         if (!opts.skipDriveSync) {
-            this.pushProspectsToDrive().catch(() => {});
+            this.syncProspectsWithDrive().catch((err) => {
+                console.warn('Error sincronizando posibles clientes en segundo plano:', err);
+            });
         }
 
         return record;
@@ -1512,7 +1747,9 @@ class DataManager {
         });
 
         if (!opts.skipDriveSync) {
-            this.pushProspectsToDrive().catch(() => {});
+            this.syncProspectsWithDrive().catch((err) => {
+                console.warn('Error sincronizando posibles clientes tras borrado:', err);
+            });
         }
 
         return true;
@@ -1644,7 +1881,7 @@ class DataManager {
                 .filter(p => p && p.id)
                 .map(p => this._normalizeProspectRecord(p, null, { preserveUpdatedAt: true }));
 
-            const [localList, meta] = await Promise.all([
+            let [localList, meta] = await Promise.all([
                 this.getProspects(),
                 this.getProspectsSyncMeta()
             ]);
@@ -1652,13 +1889,19 @@ class DataManager {
             if (!merge) {
                 const remoteDeletedSet = new Set(remoteDeletedIds);
                 const finalList = remoteList.filter(p => !remoteDeletedSet.has(p.id));
-                await this.db.replaceStore('prospects', finalList);
-                await this._saveProspectsSyncMeta({
+                const nextMeta = {
+                    key: PROSPECTS_SYNC_META_KEY,
                     pending: false,
                     lastSync: new Date().toISOString(),
                     updatedAt: remotePayload.updatedAt || new Date().toISOString(),
-                    deletedIds: remoteDeletedIds
-                });
+                    deletedIds: Array.from(new Set(remoteDeletedIds)).slice(-1000)
+                };
+                // Relectura rápida previa a la escritura atómica
+                await this.getProspectsSyncMeta();
+                await this.db.replaceStoresAtomic([
+                    { storeName: 'prospects', items: finalList, mode: 'replace' },
+                    { storeName: 'config', items: [nextMeta], mode: 'put' }
+                ]);
                 return {
                     success: true,
                     count: finalList.length,
@@ -1669,72 +1912,104 @@ class DataManager {
                 };
             }
 
-            const localDeletedSet = new Set(meta.deletedIds || []);
-            const remoteDeletedSet = new Set(remoteDeletedIds);
-            const combinedDeletedSet = new Set([...localDeletedSet, ...remoteDeletedSet]);
+            const mergeProspectState = (curLocalList, curMeta) => {
+                const localDeletedSet = new Set(curMeta.deletedIds || []);
+                const remoteDeletedSet = new Set(remoteDeletedIds);
+                const combinedDeletedSet = new Set([...localDeletedSet, ...remoteDeletedSet]);
 
-            const localMap = new Map();
-            localList.forEach(p => { if (p && p.id) localMap.set(String(p.id).trim(), p); });
+                const localMap = new Map();
+                curLocalList.forEach(p => { if (p && p.id) localMap.set(String(p.id).trim(), p); });
 
-            const remoteMap = new Map();
-            remoteList.forEach(p => { if (p && p.id) remoteMap.set(String(p.id).trim(), p); });
+                const remoteMap = new Map();
+                remoteList.forEach(p => { if (p && p.id) remoteMap.set(String(p.id).trim(), p); });
 
-            const allIds = new Set([...localMap.keys(), ...remoteMap.keys()]);
-            const merged = [];
-            let localDiffersFromRemote = false;
-            let remoteChangedLocal = false;
+                const allIds = new Set([...localMap.keys(), ...remoteMap.keys()]);
+                const mergedList = [];
+                let differs = false;
+                let changedLocal = false;
 
-            const toTime = (item) => {
-                const ts = Date.parse(item?.updatedAt || item?.createdAt || '');
-                return Number.isNaN(ts) ? 0 : ts;
-            };
+                const toTime = (item) => {
+                    const ts = Date.parse(item?.updatedAt || item?.createdAt || '');
+                    return Number.isNaN(ts) ? 0 : ts;
+                };
 
-            allIds.forEach(id => {
-                if (combinedDeletedSet.has(id)) {
-                    if (localMap.has(id)) remoteChangedLocal = true;
-                    if (remoteMap.has(id)) localDiffersFromRemote = true;
-                    return;
-                }
-                const localItem = localMap.get(id);
-                const remoteItem = remoteMap.get(id);
-                if (localItem && !remoteItem) {
-                    merged.push(localItem);
-                    localDiffersFromRemote = true;
-                } else if (!localItem && remoteItem) {
-                    merged.push(remoteItem);
-                    remoteChangedLocal = true;
-                } else if (localItem && remoteItem) {
-                    const localTime = toTime(localItem);
-                    const remoteTime = toTime(remoteItem);
-                    if (remoteTime > localTime) {
-                        merged.push(remoteItem);
-                        remoteChangedLocal = true;
-                    } else if (localTime > remoteTime) {
-                        merged.push(localItem);
-                        localDiffersFromRemote = true;
-                    } else {
-                        merged.push(localItem);
-                        if (JSON.stringify(localItem) !== JSON.stringify(remoteItem)) {
-                            localDiffersFromRemote = true;
+                allIds.forEach(id => {
+                    if (combinedDeletedSet.has(id)) {
+                        if (localMap.has(id)) changedLocal = true;
+                        if (remoteMap.has(id)) differs = true;
+                        return;
+                    }
+                    const localItem = localMap.get(id);
+                    const remoteItem = remoteMap.get(id);
+                    if (localItem && !remoteItem) {
+                        mergedList.push(localItem);
+                        differs = true;
+                    } else if (!localItem && remoteItem) {
+                        mergedList.push(remoteItem);
+                        changedLocal = true;
+                    } else if (localItem && remoteItem) {
+                        const localTime = toTime(localItem);
+                        const remoteTime = toTime(remoteItem);
+                        if (remoteTime > localTime) {
+                            mergedList.push(remoteItem);
+                            changedLocal = true;
+                        } else if (localTime > remoteTime) {
+                            mergedList.push(localItem);
+                            differs = true;
+                        } else {
+                            mergedList.push(localItem);
+                            if (JSON.stringify(localItem) !== JSON.stringify(remoteItem)) {
+                                differs = true;
+                            }
                         }
                     }
-                }
-            });
+                });
 
-            // Verificar si hay tombstones locales que aún no conoce Drive
-            localDeletedSet.forEach(id => {
-                if (!remoteDeletedSet.has(id)) {
-                    localDiffersFromRemote = true;
-                }
-            });
+                // Verificar si hay tombstones locales que aún no conoce Drive
+                localDeletedSet.forEach(id => {
+                    if (!remoteDeletedSet.has(id)) {
+                        differs = true;
+                    }
+                });
 
-            await this.db.replaceStore('prospects', merged);
-            await this._saveProspectsSyncMeta({
+                return {
+                    merged: mergedList,
+                    localDiffersFromRemote: differs,
+                    remoteChangedLocal: changedLocal,
+                    combinedDeletedIds: Array.from(combinedDeletedSet)
+                };
+            };
+
+            let mergeResult = mergeProspectState(localList, meta);
+
+            // Releer justo antes de escribir para no perder cambios locales concurrentes durante la fusión
+            const [freshLocalList, freshMeta] = await Promise.all([
+                this.getProspects(),
+                this.getProspectsSyncMeta()
+            ]);
+            const localChanged = freshMeta.updatedAt !== meta.updatedAt ||
+                freshMeta.deletedIds.length !== meta.deletedIds.length ||
+                freshLocalList.length !== localList.length ||
+                JSON.stringify(freshLocalList) !== JSON.stringify(localList);
+            if (localChanged) {
+                localList = freshLocalList;
+                meta = freshMeta;
+                mergeResult = mergeProspectState(localList, meta);
+            }
+
+            const { merged, localDiffersFromRemote, remoteChangedLocal, combinedDeletedIds } = mergeResult;
+            const nextMeta = {
+                key: PROSPECTS_SYNC_META_KEY,
                 pending: localDiffersFromRemote || meta.pending,
                 lastSync: new Date().toISOString(),
                 updatedAt: meta.updatedAt || remotePayload.updatedAt || new Date().toISOString(),
-                deletedIds: Array.from(combinedDeletedSet)
-            });
+                deletedIds: Array.from(new Set(combinedDeletedIds.map(id => String(id).trim()).filter(Boolean))).slice(-1000)
+            };
+
+            await this.db.replaceStoresAtomic([
+                { storeName: 'prospects', items: merged, mode: 'replace' },
+                { storeName: 'config', items: [nextMeta], mode: 'put' }
+            ]);
 
             return {
                 success: true,
@@ -1752,7 +2027,8 @@ class DataManager {
 
     async syncProspectsWithDrive() {
         if (this._isSyncingProspects) {
-            return { success: false, count: 0, message: 'Sincronización de posibles clientes ya en curso.', pushed: false, pulled: false };
+            this._prospectSyncNeedsRetry = true;
+            return { success: false, busy: true, queuedRetry: true, count: 0, message: 'Sincronización de posibles clientes ya en curso.', pushed: false, pulled: false };
         }
         const scriptUrl = this._getScriptUrl();
         if (!scriptUrl || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
@@ -1816,6 +2092,14 @@ class DataManager {
             };
         } finally {
             this._isSyncingProspects = false;
+            if (this._prospectSyncNeedsRetry) {
+                this._prospectSyncNeedsRetry = false;
+                setTimeout(() => {
+                    this.syncProspectsWithDrive().catch(e => {
+                        console.warn('[Posibles Sync] Reintento automático aplazado:', e);
+                    });
+                }, 0);
+            }
         }
     }
 
@@ -1876,7 +2160,9 @@ class DataManager {
         await this.saveVisitNotesList(visitNotes);
 
         // Sincronizar en segundo plano sin bloquear la UI
-        this.flushPendingClientSync().catch(() => {});
+        this.flushPendingClientSync().catch(err => {
+            console.warn('[Cola Sync] Error sincronizando visita en segundo plano:', err);
+        });
         return { success: true, client: updatedClient, visitNoteEntry: newNoteEntry };
     }
 
@@ -1977,12 +2263,20 @@ class DataManager {
         // Previously we split by '/' assuming Spanish format, but input date gives '2026-01-20'.
 
         // If it comes from Excel import it might be different, but from Modal is YYYY-MM-DD.
-        let dateISO = orderData.date;
+        let dateISO = String(orderData?.date || '').trim();
+        if (!dateISO) {
+            throw new Error('La fecha del pedido es obligatoria.');
+        }
 
         // If it happens to be DD/MM/YYYY
         if (dateISO.includes('/') && !dateISO.includes('-')) {
-            const [day, month, year] = dateISO.split('/');
-            dateISO = `${year}-${month}-${day}`;
+            const parts = dateISO.split('/');
+            if (parts.length === 3) {
+                const day = String(parts[0]).trim().padStart(2, '0');
+                const month = String(parts[1]).trim().padStart(2, '0');
+                const year = String(parts[2]).trim().slice(0, 4);
+                dateISO = `${year}-${month}-${day}`;
+            }
         }
 
         // No need to redeclare 'dateISO' if we use 'orderData.dateISO' equivalent inside newOrder
@@ -2011,9 +2305,14 @@ class DataManager {
     }
 
     async getOrderById(id) {
-        const orders = await this.getOrders();
-        // ID is string in DB usually.
-        return orders.find(o => String(o.id) === String(id));
+        if (id === undefined || id === null) return undefined;
+        const keyStr = String(id).trim();
+        const found = await this.db.get('orders', keyStr);
+        if (found) return found;
+        if (/^\d+$/.test(keyStr)) {
+            return await this.db.get('orders', Number(keyStr));
+        }
+        return undefined;
     }
 
     // --- DASHBOARD STATS ---
@@ -2229,45 +2528,82 @@ class DataManager {
         const m = now.getMonth(); // 0-11
         const y = now.getFullYear();
 
-        let targetMonth = -1;
-        let targetYear = y;
+        const targets = [];
 
-        // Lógica de disparo:
-        // 1. A partir del 23 de diciembre -> Rellenar Diciembre (m=11)
+        // 1. A partir del día 1 de cada mes (Feb-Dic) -> Rellenar mes anterior
+        if (d >= 1 && m > 0) {
+            targets.push({ year: y, month: m - 1 });
+        }
+        // 2. A partir del 23 de diciembre -> Rellenar Diciembre (m=11) del año actual
         if (m === 11 && d >= 23) {
-            targetMonth = 11;
+            targets.push({ year: y, month: 11 });
         }
-        // 2. A partir del día 1 de cada mes (Feb-Dic) -> Rellenar mes anterior
-        else if (d >= 1 && m > 0) {
-            targetMonth = m - 1;
+        // 3. En enero -> Si no se cerró diciembre del año anterior entre el 23 y 31 dic, rellenarlo ahora
+        if (m === 0) {
+            targets.push({ year: y - 1, month: 11 });
         }
-        // Nota: Enero no dispara nada porque Diciembre se hizo el 23 Dic.
 
-        if (targetMonth === -1) return;
+        if (targets.length === 0) return { updated: false, count: 0 };
 
-        // Comprobar si ya se hizo para este mes/año
-        const autofillKey = `autofill_done_${targetYear}_${targetMonth}`;
-        const alreadyDone = await this.db.get('config', autofillKey);
-        if (alreadyDone) return;
-
-        console.log(`[AutoFill] Detectado gatillo para ${targetMonth + 1}/${targetYear}. Calculando pedidos...`);
-
-        // Calcular suma de pedidos del mes objetivo
         const orders = await this.getOrders();
-        const totalAmount = orders.reduce((sum, o) => {
-            const dateStr = o.dateISO || o.date;
-            if (getYearFromDate(dateStr) === targetYear && getMonthFromDate(dateStr) === targetMonth) {
-                return sum + (parseFloat(o.amount) || 0);
+        if (!Array.isArray(orders) || orders.length === 0) {
+            return { updated: false, count: 0 };
+        }
+
+        const history = await this.getSalesHistory();
+        let updatedCount = 0;
+
+        for (const target of targets) {
+            const autofillKey = `autofill_done_${target.year}_${target.month}`;
+            const alreadyDone = await this.db.get('config', autofillKey);
+            if (alreadyDone) continue;
+
+            // No sobrescribir valores ya introducidos manualmente (> 0)
+            const yearArr = history[String(target.year)];
+            const existingVal = (Array.isArray(yearArr) && parseFloat(yearArr[target.month])) || 0;
+            if (existingVal > 0) {
+                await this.db.put('config', {
+                    key: autofillKey,
+                    done: true,
+                    skippedManual: true,
+                    timestamp: now.toISOString(),
+                    amount: existingVal
+                });
+                continue;
             }
-            return sum;
-        }, 0);
 
-        // Guardar en el historial de ventas
-        await this.saveSalesHistory(targetYear, targetMonth, totalAmount);
+            console.log(`[AutoFill] Detectado gatillo para ${target.month + 1}/${target.year}. Calculando pedidos...`);
 
-        // Marcar como completado
-        await this.db.put('config', { key: autofillKey, done: true, timestamp: now.toISOString(), amount: totalAmount });
-        console.log(`[AutoFill] Completado: ${totalAmount}€ para el mes ${targetMonth + 1}`);
+            // Calcular suma de pedidos del mes objetivo
+            const totalAmount = orders.reduce((sum, o) => {
+                const dateStr = o.dateISO || o.date;
+                if (getYearFromDate(dateStr) === target.year && getMonthFromDate(dateStr) === target.month) {
+                    return sum + (parseFloat(o.amount) || 0);
+                }
+                return sum;
+            }, 0);
+
+            if (totalAmount > 0) {
+                await this.saveSalesHistory(target.year, target.month, totalAmount);
+                updatedCount++;
+            } else if (target.year === y && target.month === 11) {
+                // En diciembre del año en curso, si aún es 0€, no marcar como hecho para poder
+                // reintentar si entran pedidos del 24–31 dic o al abrir en enero.
+                console.log(`[AutoFill] 0€ en ${target.month + 1}/${target.year}; se reintentará más adelante.`);
+                continue;
+            }
+
+            // Marcar como completado
+            await this.db.put('config', {
+                key: autofillKey,
+                done: true,
+                timestamp: now.toISOString(),
+                amount: totalAmount
+            });
+            console.log(`[AutoFill] Completado: ${totalAmount}€ para el mes ${target.month + 1}/${target.year}`);
+        }
+
+        return { updated: updatedCount > 0, count: updatedCount };
     }
 
     // --- INVOICE HISTORY (FACTURA REAL) ---
@@ -2411,20 +2747,22 @@ class DataManager {
         if (data.quarterly_goals_v2) configMap.set('quarterly_goals_v2', { key: 'quarterly_goals_v2', data: data.quarterly_goals_v2 });
         if (data.goals_history) configMap.set('goals_history', { key: 'goals_history', data: data.goals_history });
 
-        // Escritura atómica por store tras validación completa
+        // Escritura atómica multi-store tras validación completa
+        const atomicPayloads = [];
         if (clientsToRestore) {
-            await this.db.replaceStore('clients', clientsToRestore);
+            atomicPayloads.push({ storeName: 'clients', items: clientsToRestore, mode: 'replace' });
         }
         if (ordersToRestore) {
-            await this.db.replaceStore('orders', ordersToRestore);
+            atomicPayloads.push({ storeName: 'orders', items: ordersToRestore, mode: 'replace' });
         }
         if (departmentsToRestore) {
-            await this.db.replaceStore('departments', departmentsToRestore);
+            atomicPayloads.push({ storeName: 'departments', items: departmentsToRestore, mode: 'replace' });
         }
         if (prospectsToRestore !== null) {
-            await this.db.replaceStore('prospects', prospectsToRestore);
+            atomicPayloads.push({ storeName: 'prospects', items: prospectsToRestore, mode: 'replace' });
         }
-        await this.db.replaceStore('config', Array.from(configMap.values()));
+        atomicPayloads.push({ storeName: 'config', items: Array.from(configMap.values()), mode: 'replace' });
+        await this.db.replaceStoresAtomic(atomicPayloads);
 
         const restoredCommPrefs = configMap.get('comm_prefs');
         if (restoredCommPrefs) {
@@ -2471,11 +2809,35 @@ class DataManager {
 
     async _buildExcelBackupWorkbook() {
         const wb = XLSX.utils.book_new();
+        const longCellWarnings = [];
+        const checkLongCells = (rows, sheetName) => {
+            if (!Array.isArray(rows)) return;
+            rows.forEach((row, rIdx) => {
+                if (!row || typeof row !== 'object') return;
+                Object.keys(row).forEach(k => {
+                    const v = row[k];
+                    if (typeof v === 'string' && v.length > 32000) {
+                        longCellWarnings.push(`${sheetName} fila ${rIdx + 2} (${k}: ${v.length} caracteres)`);
+                    }
+                });
+            });
+        };
 
         // 1. Clients Sheet
         const clients = await this.getClients();
         if (clients && clients.length > 0) {
-            const wsClients = XLSX.utils.json_to_sheet(clients);
+            const clientRows = clients.map(c => {
+                const copy = { ...c };
+                delete copy.visitHistory;
+                delete copy._extraCols;
+                copy._visitHistoryJson = JSON.stringify(Array.isArray(c.visitHistory) ? c.visitHistory : []);
+                if (Array.isArray(c._extraCols)) {
+                    copy._extraColsJson = JSON.stringify(c._extraCols);
+                }
+                return copy;
+            });
+            checkLongCells(clientRows, 'Clientes');
+            const wsClients = XLSX.utils.json_to_sheet(clientRows);
             XLSX.utils.book_append_sheet(wb, wsClients, "Clientes");
         }
 
@@ -2500,13 +2862,32 @@ class DataManager {
             XLSX.utils.book_append_sheet(wb, wsVisitNotes, "NotasVisita");
         }
 
-        // 3. Goal & History (Config) + Preferencias WhatsApp/Mail
-        const [goals, salesHistory, invoiceHistory, goalsHistory, quarterlyGoalsV2] = await Promise.all([
+        // 2.3 Prospects Sheet (Posibles Clientes)
+        const prospects = await this.getProspects();
+        if (prospects && prospects.length > 0) {
+            const prospectRows = prospects.map(p => {
+                const row = {};
+                Object.keys(p || {}).forEach(k => {
+                    if (k === 'notesHistory') return;
+                    const v = p[k];
+                    row[k] = (v !== null && typeof v === 'object') ? JSON.stringify(v) : v;
+                });
+                row._notesJson = JSON.stringify(Array.isArray(p?.notesHistory) ? p.notesHistory : []);
+                return row;
+            });
+            checkLongCells(prospectRows, 'PosiblesClientes');
+            const wsProspects = XLSX.utils.json_to_sheet(prospectRows);
+            XLSX.utils.book_append_sheet(wb, wsProspects, "PosiblesClientes");
+        }
+
+        // 3. Goal & History (Config) + Preferencias WhatsApp/Mail + Estados internos
+        const [goals, salesHistory, invoiceHistory, goalsHistory, quarterlyGoalsV2, allConfig] = await Promise.all([
             this.db.get('config', 'goals'),
             this.db.get('config', 'sales_history'),
             this.db.get('config', 'invoice_history'),
             this.db.get('config', 'goals_history'),
-            this.db.get('config', 'quarterly_goals_v2')
+            this.db.get('config', 'quarterly_goals_v2'),
+            this.db.getAll('config')
         ]);
         const commPrefs = this._getCommPrefsRecord();
         await this.db.put('config', commPrefs);
@@ -2519,8 +2900,24 @@ class DataManager {
             { key: 'quarterly_goals_v2', value: JSON.stringify(quarterlyGoalsV2 || {}) },
             { key: 'comm_prefs', value: JSON.stringify(commPrefs) }
         ];
+        (allConfig || []).forEach(cfg => {
+            if (!cfg || typeof cfg.key !== 'string') return;
+            if (
+                cfg.key.startsWith('annual_summary_done_') ||
+                cfg.key.startsWith('annual_full_report_dismissed_') ||
+                cfg.key.startsWith('autofill_done_') ||
+                cfg.key === PROSPECTS_SYNC_META_KEY
+            ) {
+                configData.push({ key: cfg.key, value: JSON.stringify(cfg) });
+            }
+        });
+        checkLongCells(configData, 'Config');
         const wsConfig = XLSX.utils.json_to_sheet(configData);
         XLSX.utils.book_append_sheet(wb, wsConfig, "Config");
+
+        if (longCellWarnings.length > 0) {
+            wb._backupWarning = `Atención: ${longCellWarnings.length} celda(s) superan 32.000 caracteres y Excel podría truncarlas (usa también la copia JSON en Google Drive): ${longCellWarnings.slice(0, 3).join(', ')}.`;
+        }
 
         return wb;
     }
@@ -2528,8 +2925,9 @@ class DataManager {
     async exportBackupToExcel() {
         try {
             const wb = await this._buildExcelBackupWorkbook();
-            XLSX.writeFile(wb, `Backup_Ventas_${new Date().toISOString().slice(0, 10)}.xlsx`);
-            return { success: true };
+            const warning = wb._backupWarning || null;
+            XLSX.writeFile(wb, `Backup_Ventas_${this._getLocalDateISO()}.xlsx`);
+            return warning ? { success: true, warning } : { success: true };
         } catch (error) {
             console.error("Export Error", error);
             return { success: false, message: error.message };
@@ -2540,8 +2938,9 @@ class DataManager {
         try {
             if (!url) throw new Error("URL de Google Drive no configurada.");
             const wb = await this._buildExcelBackupWorkbook();
+            const warning = wb._backupWarning || null;
             const wbOut = XLSX.write(wb, { bookType: 'xlsx', type: 'base64' });
-            const filename = `Backup_Ventas_${new Date().toISOString().slice(0, 10)}.xlsx`;
+            const filename = `Backup_Ventas_${this._getLocalDateISO()}.xlsx`;
 
             const uploadJson = await this._safeFetchJson(url + '?action=save&filename=' + encodeURIComponent(filename), {
                 method: 'POST',
@@ -2549,7 +2948,7 @@ class DataManager {
             });
 
             if (uploadJson.status === 'success' || uploadJson.success) {
-                return { success: true, filename };
+                return warning ? { success: true, filename, warning } : { success: true, filename };
             } else {
                 throw new Error(uploadJson.message || "Error al guardar el archivo Excel en Drive");
             }
@@ -2576,22 +2975,73 @@ class DataManager {
                         const ws = wb.Sheets["Clientes"];
                         const clients = XLSX.utils.sheet_to_json(ws);
                         if (Array.isArray(clients) && clients.length > 0) {
-                            parsedClients = clients.filter(c => c && c.code !== undefined && String(c.code).trim() !== '').map(c => ({
-                                ...c,
-                                code: String(c.code).trim()
-                            }));
+                            parsedClients = clients
+                                .filter(c => c && c.code !== undefined && String(c.code).trim() !== '')
+                                .map(c => {
+                                    const copy = { ...c, code: String(c.code).trim() };
+                                    if (copy._visitHistoryJson !== undefined && copy._visitHistoryJson !== '') {
+                                        try {
+                                            const vh = typeof copy._visitHistoryJson === 'string'
+                                                ? JSON.parse(copy._visitHistoryJson)
+                                                : copy._visitHistoryJson;
+                                            if (Array.isArray(vh)) copy.visitHistory = vh;
+                                        } catch (err) {
+                                            console.warn("Error parsing _visitHistoryJson:", err);
+                                        }
+                                    }
+                                    if (copy._extraColsJson !== undefined && copy._extraColsJson !== '') {
+                                        try {
+                                            const ec = typeof copy._extraColsJson === 'string'
+                                                ? JSON.parse(copy._extraColsJson)
+                                                : copy._extraColsJson;
+                                            if (Array.isArray(ec)) copy._extraCols = ec;
+                                        } catch (err) {
+                                            console.warn("Error parsing _extraColsJson:", err);
+                                        }
+                                    }
+                                    delete copy._visitHistoryJson;
+                                    delete copy._extraColsJson;
+                                    delete copy.pendingSync;
+                                    return copy;
+                                });
                         }
                     }
 
                     let parsedOrders = null;
+                    let renumberedCount = 0;
                     if (wb.SheetNames.includes("Pedidos")) {
                         const ws = wb.Sheets["Pedidos"];
                         const rawOrders = XLSX.utils.sheet_to_json(ws);
                         if (Array.isArray(rawOrders) && rawOrders.length > 0) {
-                            parsedOrders = rawOrders.map(o => {
+                            const usedIdsByYear = new Map();
+                            const maxIdByYear = new Map();
+                            const prepped = rawOrders.map(o => {
                                 const rawNum = o["Nº Pedido"] !== undefined ? o["Nº Pedido"] : (o["displayId"] !== undefined ? o["displayId"] : String(o.id || "").split('-').pop());
-                                const displayId = parseInt(rawNum, 10) || 0;
+                                const parsedNum = parseInt(rawNum, 10);
                                 const dateVal = o["Fecha"] !== undefined ? o["Fecha"] : (o["dateISO"] !== undefined ? o["dateISO"] : o["date"]);
+                                const normalizedDate = this._normalizeExcelDate(dateVal);
+                                const yearVal = getYearFromDate(normalizedDate) || new Date().getFullYear();
+                                const validPositive = Number.isInteger(parsedNum) && parsedNum > 0;
+                                if (validPositive) {
+                                    const prevMax = maxIdByYear.get(yearVal) || 0;
+                                    if (parsedNum > prevMax) maxIdByYear.set(yearVal, parsedNum);
+                                }
+                                return { raw: o, parsedNum, validPositive, normalizedDate, yearVal };
+                            });
+
+                            parsedOrders = prepped.map(({ raw: o, parsedNum, validPositive, normalizedDate, yearVal }) => {
+                                if (!usedIdsByYear.has(yearVal)) usedIdsByYear.set(yearVal, new Set());
+                                const usedSet = usedIdsByYear.get(yearVal);
+                                let displayId = parsedNum;
+                                if (!validPositive || usedSet.has(displayId)) {
+                                    let nextId = (maxIdByYear.get(yearVal) || 0) + 1;
+                                    while (usedSet.has(nextId)) nextId++;
+                                    displayId = nextId;
+                                    maxIdByYear.set(yearVal, displayId);
+                                    renumberedCount++;
+                                }
+                                usedSet.add(displayId);
+
                                 const shopVal = o["Cliente"] || o["shop"] || "";
                                 const amountVal = parseFloat(o["Importe"] !== undefined ? o["Importe"] : o["amount"]) || 0;
                                 const commentsVal = o["Comentarios"] || o["comments"] || "";
@@ -2603,8 +3053,6 @@ class DataManager {
                                     isNewClient = o["persistedIsNewClient"] === true || o["persistedIsNewClient"] === "true";
                                 }
 
-                                const normalizedDate = this._normalizeExcelDate(dateVal);
-                                const yearVal = getYearFromDate(normalizedDate) || new Date().getFullYear();
                                 const compositeId = `${yearVal}-${displayId}`;
                                 const clientCodeVal = o["Código Cliente"] || o["clientCode"] || null;
 
@@ -2650,6 +3098,40 @@ class DataManager {
                         }
                     }
 
+                    let parsedProspects = null;
+                    if (wb.SheetNames.includes("PosiblesClientes")) {
+                        const ws = wb.Sheets["PosiblesClientes"];
+                        const rawProspects = XLSX.utils.sheet_to_json(ws);
+                        if (Array.isArray(rawProspects) && rawProspects.length > 0) {
+                            parsedProspects = rawProspects
+                                .filter(p => p && (p.name || p.id))
+                                .map(p => {
+                                    const copy = { ...p };
+                                    if (copy._notesJson !== undefined && copy._notesJson !== '') {
+                                        try {
+                                            const parsedNotes = typeof copy._notesJson === 'string'
+                                                ? JSON.parse(copy._notesJson)
+                                                : copy._notesJson;
+                                            if (Array.isArray(parsedNotes)) {
+                                                copy.notesHistory = parsedNotes;
+                                            } else if (parsedNotes && typeof parsedNotes === 'object') {
+                                                if (Array.isArray(parsedNotes.notesHistory)) {
+                                                    copy.notesHistory = parsedNotes.notesHistory;
+                                                }
+                                                if (parsedNotes.notes !== undefined && !copy.notes) {
+                                                    copy.notes = parsedNotes.notes;
+                                                }
+                                            }
+                                        } catch (err) {
+                                            console.warn("Error parsing _notesJson:", err);
+                                        }
+                                    }
+                                    delete copy._notesJson;
+                                    return this._normalizeProspectRecord(copy, null, { preserveUpdatedAt: true });
+                                });
+                        }
+                    }
+
                     const parsedConfigRecords = [];
                     let parsedCommPrefs = null;
                     if (wb.SheetNames.includes("Config")) {
@@ -2659,13 +3141,34 @@ class DataManager {
                             if (row.key && row.value) {
                                 try {
                                     const parsedVal = JSON.parse(row.value);
-                                    if (['goals', 'sales_history', 'invoice_history', 'goals_history', 'quarterly_goals_v2'].includes(row.key)) {
+                                    if (row.key === 'goals') {
+                                        if (parsedVal && typeof parsedVal === 'object' && Object.keys(parsedVal).length > 0) {
+                                            parsedConfigRecords.push(parsedVal.key ? parsedVal : { key: 'goals', ...parsedVal });
+                                        }
+                                    } else if (['sales_history', 'invoice_history', 'goals_history', 'quarterly_goals_v2'].includes(row.key)) {
                                         if (parsedVal && typeof parsedVal === 'object' && Object.keys(parsedVal).length > 0) {
                                             parsedConfigRecords.push(parsedVal.key ? parsedVal : { key: row.key, data: parsedVal });
                                         }
                                     } else if (row.key === 'comm_prefs') {
                                         parsedCommPrefs = { key: 'comm_prefs', ...parsedVal };
                                         parsedConfigRecords.push(parsedCommPrefs);
+                                    } else if (
+                                        row.key.startsWith('annual_summary_done_') ||
+                                        row.key.startsWith('annual_full_report_dismissed_') ||
+                                        row.key.startsWith('autofill_done_')
+                                    ) {
+                                        if (parsedVal && typeof parsedVal === 'object') {
+                                            parsedConfigRecords.push({ ...parsedVal, key: row.key });
+                                        }
+                                    } else if (row.key === PROSPECTS_SYNC_META_KEY) {
+                                        // Solo restaurar meta de posibles si el Excel incluye la hoja PosiblesClientes
+                                        if (parsedProspects && parsedProspects.length > 0 && parsedVal && typeof parsedVal === 'object') {
+                                            parsedConfigRecords.push({
+                                                ...parsedVal,
+                                                key: PROSPECTS_SYNC_META_KEY,
+                                                pending: false
+                                            });
+                                        }
                                     }
                                 } catch (err) {
                                     console.warn("Error parsing config", row.key, err);
@@ -2679,6 +3182,7 @@ class DataManager {
                         (parsedOrders && parsedOrders.length > 0) ||
                         (parsedDepartments && parsedDepartments.length > 0) ||
                         (parsedNotes && parsedNotes.length > 0) ||
+                        (parsedProspects && parsedProspects.length > 0) ||
                         parsedConfigRecords.length > 0
                     );
 
@@ -2687,31 +3191,45 @@ class DataManager {
                         return;
                     }
 
-                    // 2. Aplicar cambios en IndexedDB de forma atómica por tabla
+                    // 2. Aplicar cambios en IndexedDB en una sola transacción multi-store atómica
+                    const atomicPayloads = [];
                     if (parsedClients && parsedClients.length > 0) {
-                        await this.db.replaceStore('clients', parsedClients);
+                        atomicPayloads.push({ storeName: 'clients', items: parsedClients, mode: 'replace' });
                     }
                     if (parsedOrders && parsedOrders.length > 0) {
-                        await this.db.replaceStore('orders', parsedOrders);
+                        atomicPayloads.push({ storeName: 'orders', items: parsedOrders, mode: 'replace' });
                     }
                     if (parsedDepartments && parsedDepartments.length > 0) {
-                        await this.db.replaceStore('departments', parsedDepartments);
+                        atomicPayloads.push({ storeName: 'departments', items: parsedDepartments, mode: 'replace' });
                     }
+                    if (parsedProspects && parsedProspects.length > 0) {
+                        atomicPayloads.push({ storeName: 'prospects', items: parsedProspects, mode: 'replace' });
+                    }
+
+                    const configPuts = [...parsedConfigRecords];
                     if (parsedNotes && parsedNotes.length > 0) {
-                        await this.saveVisitNotesList(parsedNotes);
+                        configPuts.push({ key: 'visit_notes', data: parsedNotes });
                     }
-                    for (const cfgRecord of parsedConfigRecords) {
-                        await this.db.put('config', cfgRecord);
+                    if (configPuts.length > 0) {
+                        atomicPayloads.push({ storeName: 'config', items: configPuts, mode: 'put' });
                     }
+                    if (atomicPayloads.length > 0) {
+                        await this.db.replaceStoresAtomic(atomicPayloads);
+                    }
+
                     if (parsedCommPrefs) {
                         this._applyCommPrefsRecord(parsedCommPrefs);
                     }
 
                     if ((parsedClients && parsedClients.length > 0) || (parsedOrders && parsedOrders.length > 0)) {
+                        await this.clearPendingClientOps();
+                        if (typeof window !== 'undefined' && typeof window.onClientSyncQueueUpdated === 'function') {
+                            window.onClientSyncQueueUpdated(0);
+                        }
                         await this.migrateOrdersClientCode();
                     }
 
-                    resolve({ success: true });
+                    resolve({ success: true, renumberedCount });
 
                 } catch (error) {
                     console.error("Import Error", error);
@@ -2723,7 +3241,14 @@ class DataManager {
     }
     async generateAnnualSummaryToDrive(year) {
         try {
-            console.log(`Generando resumen anual ${year} para Drive...`);
+            const targetYear = parseInt(year, 10);
+            if (!targetYear || Number.isNaN(targetYear) || targetYear < 2000 || targetYear > 2100) {
+                return { success: false, message: "Año no válido para el resumen anual (debe estar entre 2000 y 2100)." };
+            }
+            if (typeof XLSX === 'undefined') {
+                return { success: false, message: "La librería Excel no está disponible todavía." };
+            }
+            console.log(`Generando resumen anual ${targetYear} para Drive...`);
             const wb = XLSX.utils.book_new();
 
             // --- HOJA 1: PEDIDOS ---
@@ -2732,10 +3257,10 @@ class DataManager {
             const lookup = this.buildClientLookup(clients);
 
             const currentYearOrders = allOrders.filter(o => {
-                return getYearFromDate(o.dateISO || o.date) === year;
+                return getYearFromDate(o.dateISO || o.date) === targetYear;
             }).sort((a, b) => {
-                const numA = a.displayId || parseInt(String(a.id).split('-').pop());
-                const numB = b.displayId || parseInt(String(b.id).split('-').pop());
+                const numA = a.displayId || parseInt(String(a.id).split('-').pop(), 10) || 0;
+                const numB = b.displayId || parseInt(String(b.id).split('-').pop(), 10) || 0;
                 return numA - numB;
             });
 
@@ -2770,8 +3295,18 @@ class DataManager {
                 if (client && client.province) {
                     let prov = client.province.trim().toUpperCase();
                     if (prov === 'LEON') prov = 'LEÓN';
-                    if (prov === 'LUGO') prov = 'GALICIA';
-                    if (prov === 'PALENCIA') prov = 'LEÓN';
+                    if (prov === 'PALENCIA' || prov === 'ZAMORA') prov = 'LEÓN';
+                    if (
+                        prov === 'LUGO' ||
+                        prov === 'A CORUÑA' ||
+                        prov === 'CORUÑA' ||
+                        prov === 'LA CORUÑA' ||
+                        prov === 'OURENSE' ||
+                        prov === 'ORENSE' ||
+                        prov === 'PONTEVEDRA'
+                    ) {
+                        prov = 'GALICIA';
+                    }
 
                     if (statsByProv[prov]) {
                         statsByProv[prov]["Ventas Totales"] += amt;
@@ -2791,8 +3326,17 @@ class DataManager {
             const avgOrderTicket = currentYearOrders.length > 0 ? (totalVentasYear / currentYearOrders.length) : 0;
             resumenData.push({ Provincia: "TOTAL GENERAL", "Ventas Totales": totalVentasYear, "Nº Pedidos": currentYearOrders.length, "Ticket Medio": avgOrderTicket });
 
-            // Clientes nuevos en el año
-            const newClientsCount = currentYearOrders.filter(o => o.persistedIsNewClient || o["Nuevo Cliente?"] === "SI").length;
+            // Clientes nuevos únicos en el año
+            const newClientKeys = new Set();
+            currentYearOrders.forEach(o => {
+                if (o.persistedIsNewClient || o["Nuevo Cliente?"] === "SI") {
+                    const matched = this.resolveClientForOrder(o, lookup);
+                    const code = matched?.code || o.clientCode || '';
+                    const key = code ? `code_${String(code).trim()}` : `shop_${normalizeTextKey(matched?.name || o.shop || o["Cliente"] || '')}`;
+                    if (key && key !== 'shop_') newClientKeys.add(key);
+                }
+            });
+            const newClientsCount = newClientKeys.size;
             resumenData.push({});
             resumenData.push({ Provincia: "Clientes Nuevos en el Año", "Ventas Totales": newClientsCount });
 
@@ -2800,7 +3344,7 @@ class DataManager {
             XLSX.utils.book_append_sheet(wb, wsResumen, "Resumen Provincias");
 
             // --- HOJA 3: RANKING CLIENTES ---
-            const ranking = await this.getYearlyRanking(year);
+            const ranking = await this.getYearlyRanking(targetYear);
             const rankingRows = ranking.map(r => ({
                 "Puesto": r.rank,
                 "Cliente": r.name,
@@ -2817,7 +3361,7 @@ class DataManager {
             const facturaRows = months.map((m, mIdx) => {
                 const row = { "MES": m };
                 facturaYears.forEach(y => {
-                    row[y] = invoiceHistory[y][mIdx] || 0;
+                    row[y] = (Array.isArray(invoiceHistory[y]) && invoiceHistory[y][mIdx]) || 0;
                 });
                 return row;
             });
@@ -2831,7 +3375,7 @@ class DataManager {
             const salesRows = months.map((m, mIdx) => {
                 const row = { "MES": m };
                 salesYears.forEach(y => {
-                    row[y] = salesHistory[y][mIdx] || 0;
+                    row[y] = (Array.isArray(salesHistory[y]) && salesHistory[y][mIdx]) || 0;
                 });
                 return row;
             });
@@ -2840,14 +3384,17 @@ class DataManager {
 
             // --- ENVIO A DRIVE ---
             const wbOut = XLSX.write(wb, { bookType: 'xlsx', type: 'base64' });
-            const filename = `Resumen_${year}.xlsx`;
+            const filename = `Resumen_${targetYear}.xlsx`;
 
-            // Usar la URL constante que está en render.js o definirla aquí si es necesario
-            // Como estamos en DataManager, es mejor pasarla o usar la que tengamos guardada en config
-            const scriptUrl = localStorage.getItem('apps_script_url') || 
-                (typeof DEFAULT_SCRIPT_URL !== 'undefined' ? DEFAULT_SCRIPT_URL : (typeof GOOGLE_SCRIPT_URL !== 'undefined' ? GOOGLE_SCRIPT_URL : ''));
+            // Usar la URL guardada en localStorage o el respaldo DEFAULT_SCRIPT_URL (common.js)
+            let scriptUrl = (localStorage.getItem('apps_script_url') || '').trim();
+            if (!scriptUrl || scriptUrl.includes('/edit')) {
+                scriptUrl = (typeof DEFAULT_SCRIPT_URL !== 'undefined' ? DEFAULT_SCRIPT_URL : (typeof GOOGLE_SCRIPT_URL !== 'undefined' ? GOOGLE_SCRIPT_URL : '')).trim();
+            }
 
-            if (!scriptUrl) throw new Error("URL de Google Drive no configurada.");
+            if (!scriptUrl || scriptUrl.includes('/edit')) {
+                throw new Error("URL de Google Drive no configurada correctamente.");
+            }
 
             const uploadUrl = `${scriptUrl}?action=save&filename=${encodeURIComponent(filename)}`;
             const json = await this._safeFetchJson(uploadUrl, {
@@ -2856,8 +3403,8 @@ class DataManager {
             });
 
             if (json.status === 'success' || json.success) {
-                console.log(`Resumen ${year} guardado con éxito en Drive.`);
-                return { success: true, filename };
+                console.log(`Resumen ${targetYear} guardado con éxito en Drive.`);
+                return { success: true, filename, year: targetYear };
             } else {
                 throw new Error(json.message || "Error al subir resumen a Drive");
             }
@@ -2865,6 +3412,41 @@ class DataManager {
         } catch (error) {
             console.error("Error generating annual summary:", error);
             return { success: false, message: error.message };
+        }
+    }
+
+    async checkAndAutoGenerateAnnualSummary() {
+        if (this._annualSummaryInFlight) return { triggered: false, inFlight: true };
+        const now = new Date();
+        // Solo se dispara automáticamente en enero para el año ya cerrado
+        if (now.getMonth() !== 0) return { triggered: false };
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return { triggered: false };
+        if (typeof XLSX === 'undefined') return { triggered: false };
+
+        this._annualSummaryInFlight = true;
+        try {
+            const targetYear = now.getFullYear() - 1;
+            const doneKey = `annual_summary_done_${targetYear}`;
+            const alreadyDone = await this.db.get('config', doneKey);
+            if (alreadyDone && alreadyDone.done) return { triggered: false, skipped: true };
+
+            const orders = await this.getOrders();
+            const hasOrdersInYear = Array.isArray(orders) && orders.some(o => getYearFromDate(o.dateISO || o.date) === targetYear);
+            if (!hasOrdersInYear) return { triggered: false, empty: true };
+
+            const res = await this.generateAnnualSummaryToDrive(targetYear);
+            if (res && res.success) {
+                await this.db.put('config', {
+                    key: doneKey,
+                    done: true,
+                    filename: res.filename,
+                    year: targetYear,
+                    timestamp: now.toISOString()
+                });
+            }
+            return { triggered: true, ...res };
+        } finally {
+            this._annualSummaryInFlight = false;
         }
     }
 

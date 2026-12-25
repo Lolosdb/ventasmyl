@@ -119,11 +119,24 @@ function escapeRegExp(str) {
     return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const _placeTermRegexCache = new Map();
+
 function hasExactPlaceTerm(normalizedField, normalizedTerm) {
     if (!normalizedField || !normalizedTerm) return false;
     if (normalizedField === normalizedTerm) return true;
-    const rx = new RegExp(`(^|[^A-Z0-9])${escapeRegExp(normalizedTerm)}([^A-Z0-9]|$)`);
+    let rx = _placeTermRegexCache.get(normalizedTerm);
+    if (!rx) {
+        rx = new RegExp(`(^|[^A-Z0-9])${escapeRegExp(normalizedTerm)}([^A-Z0-9]|$)`);
+        _placeTermRegexCache.set(normalizedTerm, rx);
+    }
     return rx.test(normalizedField);
+}
+
+function _diffDaysUTC(laterDate, earlierDate) {
+    if (!laterDate || !earlierDate) return 0;
+    const utcLater = Date.UTC(laterDate.getFullYear(), laterDate.getMonth(), laterDate.getDate());
+    const utcEarlier = Date.UTC(earlierDate.getFullYear(), earlierDate.getMonth(), earlierDate.getDate());
+    return Math.round((utcLater - utcEarlier) / (1000 * 60 * 60 * 24));
 }
 
 // ─── FASE 1: APRENDIZAJE LONGITUDINAL DE TIMING ───────────
@@ -133,7 +146,7 @@ function buildBuyingEvents(sortedOrders) {
     sortedOrders.forEach(o => {
         const lastEv = events[events.length - 1];
         if (lastEv) {
-            const diffDays = Math.round((o.date - lastEv.lastDate) / (1000 * 60 * 60 * 24));
+            const diffDays = _diffDaysUTC(o.date, lastEv.lastDate);
             if (diffDays <= 2) {
                 lastEv.amount += o.amount;
                 lastEv.lastDate = o.date;
@@ -191,8 +204,26 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
     (clients || []).forEach(client => {
         const hasCode = client.code !== undefined && client.code !== null && String(client.code).trim() !== '';
         const codeKey = hasCode ? `code_${String(client.code).trim()}` : '';
-        const nameKey = `shop_${normalizeTextKey(client.name)}`;
-        const rawOrders = (codeKey && ordersByClientKey[codeKey]) || ordersByClientKey[nameKey] || [];
+        const nameKey = normalizeTextKey(client.name) ? `shop_${normalizeTextKey(client.name)}` : '';
+        const mergedRawOrders = [];
+        const seenOrderRefs = new Set();
+        if (codeKey && Array.isArray(ordersByClientKey[codeKey])) {
+            ordersByClientKey[codeKey].forEach(o => {
+                if (!seenOrderRefs.has(o)) {
+                    seenOrderRefs.add(o);
+                    mergedRawOrders.push(o);
+                }
+            });
+        }
+        if (nameKey && Array.isArray(ordersByClientKey[nameKey])) {
+            ordersByClientKey[nameKey].forEach(o => {
+                if (!seenOrderRefs.has(o)) {
+                    seenOrderRefs.add(o);
+                    mergedRawOrders.push(o);
+                }
+            });
+        }
+        const rawOrders = mergedRawOrders;
 
         const parsedOrders = rawOrders
             .map(o => ({
@@ -204,6 +235,8 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
             }))
             .filter(o => o.date !== null)
             .sort((a, b) => a.date - b.date);
+
+        const valuedOrders = parsedOrders.filter(o => o.amount > 0);
 
         // Pedidos actualmente pendientes de salir (Almacén o Falta Tampo)
         let pendingAlmacenCount = 0;
@@ -220,16 +253,18 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
             }
         });
 
-        // Notas de visita asociadas al cliente
+        // Notas de visita asociadas al cliente (ordenadas por fecha descendente)
         const clientNotes = notesByCode[String(client.code || '').trim()] || [];
-        const activeNotes = clientNotes.filter(n => !n.done);
+        const activeNotes = clientNotes
+            .filter(n => !n.done)
+            .sort((a, b) => String(b.createdAt || b.alertDate || b.date || '').localeCompare(String(a.createdAt || a.alertDate || a.date || '')));
         const dueAlertNote = activeNotes.find(n => n.alertDate && String(n.alertDate).trim() <= todayISO) || null;
         const latestActiveNote = activeNotes[0] || null;
 
-        // Última visita registrada
+        // Última visita registrada (usando Date.UTC para evitar desfases DST)
         const lastVisitDate = parseIdeasDate(client.lastVisitDate);
         const daysSinceLastVisit = lastVisitDate
-            ? Math.max(0, Math.floor((today - lastVisitDate) / (1000 * 60 * 60 * 24)))
+            ? Math.max(0, _diffDaysUTC(today, lastVisitDate))
             : null;
 
         const lat = parseFloat(String(client.lat ?? '').replace(',', '.'));
@@ -246,7 +281,7 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
             lat: hasGPS ? lat : null,
             lng: hasGPS ? lng : null,
             hasGPS,
-            orderCount: parsedOrders.length,
+            orderCount: valuedOrders.length,
             eventCount: 0,
             avgFrequencyDays: null,
             daysSinceLastOrder: null,
@@ -256,6 +291,7 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
             seasonalMonths: [],
             confirmedSeasonalMonths: [],
             lastYearSameWindow: false,
+            lastYearSameWindowSource: '',
             avgAmount: 0,
             totalAmount: 0,
             timingConfidence: 'aprendiendo', // 'estable' | 'media' | 'aprendiendo'
@@ -267,15 +303,15 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
             latestActiveNote,
             score: 0,
             reason: '',
-            isProspect: parsedOrders.length === 0,
+            isProspect: valuedOrders.length === 0,
             recentlyVisited: false
         };
 
-        if (parsedOrders.length === 0) {
-            const visitPenalty = (daysSinceLastVisit !== null && daysSinceLastVisit < 21) ? 16 : 0;
+        if (valuedOrders.length === 0) {
+            const visitPenalty = (!dueAlertNote && daysSinceLastVisit !== null && daysSinceLastVisit < 21) ? 16 : 0;
             const alertBonus = dueAlertNote ? 22 : 0;
             pattern.score = Math.max(4, IDEAS_PROSPECT_BASE_SCORE + (hasGPS ? 4 : 0) - visitPenalty + alertBonus);
-            pattern.recentlyVisited = daysSinceLastVisit !== null && daysSinceLastVisit < IDEAS_RECENT_VISIT_COOL_DAYS;
+            pattern.recentlyVisited = !dueAlertNote && daysSinceLastVisit !== null && daysSinceLastVisit < IDEAS_RECENT_VISIT_COOL_DAYS;
             if (dueAlertNote) {
                 pattern.reason = `Recordatorio pendiente: ${dueAlertNote.note}`;
             } else if (daysSinceLastVisit !== null) {
@@ -287,25 +323,22 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
             return;
         }
 
-        // Eventos reales de compra (agrupando ampliaciones de <= 2 días)
-        const events = buildBuyingEvents(parsedOrders);
+        // Eventos reales de compra solo sobre pedidos valorados (> 0 €)
+        const events = buildBuyingEvents(valuedOrders);
         pattern.eventCount = events.length;
 
-        const lastOrder = parsedOrders[parsedOrders.length - 1];
+        const lastOrder = valuedOrders[valuedOrders.length - 1];
         pattern.lastOrderDate = lastOrder.date;
-        pattern.daysSinceLastOrder = Math.max(0, Math.floor((today - lastOrder.date) / (1000 * 60 * 60 * 24)));
+        pattern.daysSinceLastOrder = Math.max(0, _diffDaysUTC(today, lastOrder.date));
 
-        // Importes sobre pedidos valorados (>0) si existen
-        const valuedOrders = parsedOrders.filter(o => o.amount > 0);
-        const amtSource = valuedOrders.length > 0 ? valuedOrders : parsedOrders;
-        const totalAmt = amtSource.reduce((s, o) => s + o.amount, 0);
+        const totalAmt = valuedOrders.reduce((s, o) => s + o.amount, 0);
         pattern.totalAmount = totalAmt;
-        pattern.avgAmount = amtSource.length > 0 ? totalAmt / amtSource.length : 0;
+        pattern.avgAmount = valuedOrders.length > 0 ? totalAmt / valuedOrders.length : 0;
 
         // ─── APRENDIZAJE DEL CICLO REAL (MEDIANA + TENDENCIA RECIENTE) ───
         const gaps = [];
         for (let i = 1; i < events.length; i++) {
-            const diffDays = Math.floor((events[i].date - events[i - 1].date) / (1000 * 60 * 60 * 24));
+            const diffDays = _diffDaysUTC(events[i].date, events[i - 1].date);
             if (diffDays >= 3) gaps.push(diffDays);
         }
 
@@ -370,12 +403,19 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
         // Detectar si el año pasado pidió en esta misma ventana y este año aún no ha pedido recientemente
         const prevYear = currentYear - 1;
         const nextMonth = (currentMonth + 1) % 12;
-        const orderedLastYearSameWindow = events.some(ev =>
-            ev.date.getFullYear() === prevYear &&
-            (ev.date.getMonth() === currentMonth || ev.date.getMonth() === nextMonth)
+        const nextMonthPrevYear = currentMonth === 11 ? currentYear : prevYear;
+        const orderedPrevCurrentMonth = events.some(ev =>
+            ev.date.getFullYear() === prevYear && ev.date.getMonth() === currentMonth
         );
+        const orderedNextWindowPrev = events.some(ev =>
+            ev.date.getFullYear() === nextMonthPrevYear && ev.date.getMonth() === nextMonth
+        );
+        const orderedLastYearSameWindow = orderedPrevCurrentMonth || orderedNextWindowPrev;
         const orderedRecentlyThisCycle = pattern.daysSinceLastOrder <= Math.max(25, Math.round((pattern.avgFrequencyDays || 60) * 0.5));
         pattern.lastYearSameWindow = orderedLastYearSameWindow && !orderedRecentlyThisCycle;
+        pattern.lastYearSameWindowSource = (orderedPrevCurrentMonth || currentMonth !== 11)
+            ? 'prevYear'
+            : (orderedNextWindowPrev ? 'thisYearJan' : '');
 
         patterns.push(pattern);
     });
@@ -430,9 +470,9 @@ function scoreClients(patterns) {
             rawScore = Math.min(100, rawScore + 25);
         }
 
-        // Enfriamiento por compra reciente
+        // Enfriamiento por compra reciente (nunca ocultar si tiene alerta/recordatorio vencido hoy)
         const minDaysWindow = Math.max(14, Math.round(cycle * 0.45));
-        const isRecentOrder = p.daysSinceLastOrder !== null && p.daysSinceLastOrder < minDaysWindow;
+        const isRecentOrder = p.daysSinceLastOrder !== null && p.daysSinceLastOrder < minDaysWindow && !p.dueAlertNote;
 
         // Enfriamiento por visita reciente sin pedido (solo si visitaste después de su último pedido)
         const visitedAfterLastOrder = p.lastVisitDate && (!p.lastOrderDate || p.lastVisitDate >= p.lastOrderDate);
@@ -467,7 +507,9 @@ function scoreClients(patterns) {
         } else if (p.confirmedSeasonalMonths.includes(currentMonth)) {
             p.reason = `Patrón habitual en ${monthNames[currentMonth]} (varios años)`;
         } else if (p.lastYearSameWindow) {
-            p.reason = `El año pasado pidió por estas fechas`;
+            p.reason = p.lastYearSameWindowSource === 'thisYearJan'
+                ? 'Pidió en enero'
+                : 'El año pasado pidió por estas fechas';
         } else if (p.seasonalMonths.includes(currentMonth)) {
             p.reason = `Suele pedir en ${monthNames[currentMonth]}`;
         } else if (p.daysSinceLastOrder >= Math.round(cycle * 0.8)) {
@@ -1387,7 +1429,7 @@ async function generateNearbyPlan(scored, container) {
         return rankB - rankA;
     });
 
-    const maxStops = Math.max(6, _ideasSelectedStops);
+    const maxStops = Math.max(1, parseInt(_ideasSelectedStops, 10) || 6);
     const chosen = orderStopsByProximity(nearby.slice(0, maxStops), _ideasUserCoords);
     const reserve = nearby.slice(maxStops);
     const locNames = [...new Set(chosen.map(c => (c.location || '').trim()).filter(Boolean))];
@@ -1679,7 +1721,7 @@ function openIdeasDayGoogleMaps(dayNumber) {
     }
 
     const url = `https://www.google.com/maps/dir/${points.join('/')}`;
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 function shareIdeasDayRoute(dayNumber) {
@@ -1738,7 +1780,7 @@ function injectIdeasVisitModal() {
                     </div>
                     <div style="display: flex; gap: 10px; margin-top: 4px;">
                         <button type="button" onclick="closeIdeasQuickVisitModal()" style="flex: 1; height: 46px; border-radius: 13px; border: 1px solid #e2e8f0; background: #f1f5f9; color: #475569; font-weight: 800; cursor: pointer;">Cancelar</button>
-                        <button type="button" onclick="confirmIdeasQuickVisit()" style="flex: 1.4; height: 46px; border-radius: 13px; border: none; background: #16a34a; color: white; font-weight: 800; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+                        <button type="button" id="ideasConfirmVisitBtn" onclick="confirmIdeasQuickVisit()" style="flex: 1.4; height: 46px; border-radius: 13px; border: none; background: #16a34a; color: white; font-weight: 800; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
                             <span class="material-icons-round" style="font-size: 19px;">check_circle</span>
                             <span>Confirmar Visita</span>
                         </button>
@@ -1780,61 +1822,84 @@ function selectIdeasVisitAlertOffset(days, btn) {
     });
 }
 
+let _ideasConfirmVisitInFlight = false;
+
 async function confirmIdeasQuickVisit() {
+    if (_ideasConfirmVisitInFlight) return;
     const code = document.getElementById('ideasVisitClientCode').value;
     const note = document.getElementById('ideasVisitNoteInput').value.trim();
     const alertDays = parseInt(document.getElementById('ideasVisitAlertDays').value, 10) || 0;
+    const confirmBtn = document.getElementById('ideasConfirmVisitBtn');
+    const originalBtnHtml = confirmBtn ? confirmBtn.innerHTML : '';
 
-    let alertDateISO = '';
-    if (alertDays > 0) {
-        const d = getTodayLocalDate();
-        d.setDate(d.getDate() + alertDays);
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        alertDateISO = `${y}-${m}-${day}`;
+    _ideasConfirmVisitInFlight = true;
+    if (confirmBtn) {
+        confirmBtn.disabled = true;
+        confirmBtn.innerHTML = '<span class="material-icons-round animate-spin" style="font-size: 19px;">sync</span><span>Guardando...</span>';
     }
 
-    const res = await dataManager.recordClientVisit(code, note, null, alertDateISO);
-    if (!res || !res.success) {
-        alert('No se pudo registrar la visita: ' + (res?.message || ''));
-        return;
-    }
-
-    closeIdeasQuickVisitModal();
-
-    if (_currentIdeasPlan) {
-        _currentIdeasPlan.forEach(day => {
-            day.clients.forEach(c => {
-                if (String(c.code) === String(code)) {
-                    c.visitedToday = true;
-                    c.daysSinceLastVisit = 0;
-                    c.recentlyVisited = true;
-                }
-            });
-        });
-        saveIdeasPlanState(_currentIdeasPlan, {
-            region: _ideasSelectedRegion,
-            mode: _ideasSelectedMode,
-            days: _ideasSelectedDays,
-            stops: _ideasSelectedStops
-        });
-    }
-
-    if (window.currentView === 'ideas') {
-        const scored = await runIdeasAnalysis();
-        renderIdeasRadarGrid(scored);
-        if (_currentIdeasPlan) {
-            renderIdeasPlanResults(_currentIdeasPlan, scored, _ideasSelectedMode);
+    try {
+        let alertDateISO = '';
+        if (alertDays > 0) {
+            const d = getTodayLocalDate();
+            d.setDate(d.getDate() + alertDays);
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            alertDateISO = `${y}-${m}-${day}`;
         }
-    } else if (window.currentView === 'mapa' && typeof window.renderMapa === 'function') {
-        window.renderMapa(true);
-    } else if (window.currentView === 'clientes' && typeof window.renderClientes === 'function') {
-        window.renderClientes(true);
-    }
 
-    if (window.showToast) {
-        window.showToast(`✓ Visita registrada: ${res.client?.name || code}`);
+        const res = await dataManager.recordClientVisit(code, note, null, alertDateISO);
+        if (!res || !res.success) {
+            alert('No se pudo registrar la visita: ' + (res?.message || ''));
+            return;
+        }
+
+        closeIdeasQuickVisitModal();
+
+        if (_currentIdeasPlan) {
+            _currentIdeasPlan.forEach(day => {
+                day.clients.forEach(c => {
+                    if (String(c.code) === String(code)) {
+                        c.visitedToday = true;
+                        c.daysSinceLastVisit = 0;
+                        c.recentlyVisited = true;
+                        c.reason = 'Visitado hoy — en espera';
+                    }
+                });
+            });
+            saveIdeasPlanState(_currentIdeasPlan, {
+                region: _ideasSelectedRegion,
+                mode: _ideasSelectedMode,
+                days: _ideasSelectedDays,
+                stops: _ideasSelectedStops
+            });
+        }
+
+        if (window.currentView === 'ideas') {
+            const scored = await runIdeasAnalysis();
+            renderIdeasRadarGrid(scored);
+            if (_currentIdeasPlan) {
+                renderIdeasPlanResults(_currentIdeasPlan, scored, _ideasSelectedMode);
+            }
+        } else if (window.currentView === 'mapa' && typeof window.renderMapa === 'function') {
+            window.renderMapa(true);
+        } else if (window.currentView === 'clientes' && typeof window.renderClientes === 'function') {
+            window.renderClientes(true);
+        }
+
+        if (window.showToast) {
+            window.showToast(`✓ Visita registrada: ${res.client?.name || code}`);
+        }
+    } catch (e) {
+        console.error('Error registrando visita rápida:', e);
+        alert('Error al registrar la visita: ' + (e.message || ''));
+    } finally {
+        _ideasConfirmVisitInFlight = false;
+        if (confirmBtn) {
+            confirmBtn.disabled = false;
+            confirmBtn.innerHTML = originalBtnHtml;
+        }
     }
 }
 

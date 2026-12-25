@@ -323,7 +323,7 @@
 }
 
 .sys-btn-soft-excel {
-    height: 40px;
+    min-height: 44px;
     padding: 0 12px;
     border-radius: 12px;
     border: 1.5px solid #bbf7d0;
@@ -387,7 +387,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 6px 8px;
 }
 
 .sys-info-strip-left {
@@ -449,7 +450,7 @@
 }
 
 .sys-input-mono {
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 600;
     color: #334155;
 }
@@ -565,8 +566,8 @@
     border-radius: 22px !important;
     overflow: hidden !important;
     padding: 0 !important;
-    background-color: #ffffff !important;
-    border: 1px solid #cbd5e1 !important;
+    background-color: var(--bg-card, #ffffff);
+    border: 1px solid #cbd5e1;
     box-shadow: 0 24px 48px rgba(15, 23, 42, 0.28) !important;
     margin: auto !important;
     display: flex !important;
@@ -641,7 +642,7 @@
 }
 
 .sys-backups-body {
-    padding: 14px;
+    padding: 14px 14px calc(16px + env(safe-area-inset-bottom, 0px));
     overflow-y: auto;
     background-color: #f1f5f9;
     display: flex;
@@ -908,4 +909,144 @@
     font-weight: 700;
     color: #64748b;
     margin: 0;
+}
+
+/* Modo oscuro completo para Ajustes / Backups y Modal de Copias */
+body.dark-mode .ajustes-container {
+    background-color: #0f172a;
+}
+
+body.dark-mode .sys-section-eyebrow,
+body.dark-mode .sys-card-subtitle,
+body.dark-mode .sys-field-label,
+body.dark-mode .sys-hero-stat-lbl,
+body.dark-mode .sys-backups-count-lbl,
+body.dark-mode .sys-backups-loading-sub,
+body.dark-mode .sys-backup-filename,
+body.dark-mode .app-version-footer p {
+    color: #94a3b8;
+}
+
+body.dark-mode .sys-pro-card,
+body.dark-mode .sys-backup-item {
+    background: #1e293b;
+    border-color: #334155;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+body.dark-mode .sys-card-cloud-hero,
+body.dark-mode .sys-backup-item.is-latest {
+    border-color: rgba(56, 189, 248, 0.45);
+}
+
+body.dark-mode .sys-card-title,
+body.dark-mode .sys-backups-loading-title,
+body.dark-mode .sys-backup-name {
+    color: #f8fafc;
+}
+
+body.dark-mode .sys-hero-stat,
+body.dark-mode .sys-info-strip,
+body.dark-mode .pill-year,
+body.dark-mode .sys-input-control,
+body.dark-mode .sys-select-control,
+body.dark-mode .btn-test-conn,
+body.dark-mode .sys-btn-secondary,
+body.dark-mode .sys-backup-del-btn {
+    background: #0f172a;
+    border-color: #334155;
+    color: #e2e8f0;
+}
+
+body.dark-mode .sys-input-mono {
+    color: #cbd5e1;
+}
+
+body.dark-mode .sys-hero-stat-val {
+    color: #38bdf8;
+}
+
+body.dark-mode .sys-info-strip-left {
+    color: #cbd5e1;
+}
+
+body.dark-mode .sys-info-strip-badge,
+body.dark-mode .sys-btn-soft-clients,
+body.dark-mode .sys-backup-size-pill {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: rgba(56, 189, 248, 0.35);
+    color: #7dd3fc;
+}
+
+body.dark-mode .sys-icon-excel,
+body.dark-mode .sys-btn-soft-excel {
+    background: rgba(34, 197, 94, 0.16) !important;
+    border-color: rgba(74, 222, 128, 0.35) !important;
+    color: #86efac !important;
+}
+
+body.dark-mode .sys-btn-excel-sec {
+    border-color: rgba(74, 222, 128, 0.45);
+    color: #86efac;
+}
+
+body.dark-mode .sys-icon-clients,
+body.dark-mode .sys-icon-tech {
+    background: rgba(56, 189, 248, 0.16) !important;
+    border-color: rgba(56, 189, 248, 0.35) !important;
+    color: #7dd3fc !important;
+}
+
+body.dark-mode .sys-icon-comm {
+    background: rgba(129, 140, 248, 0.18) !important;
+    border-color: rgba(165, 180, 252, 0.35) !important;
+    color: #a5b4fc !important;
+}
+
+body.dark-mode .sys-icon-years,
+body.dark-mode .btn-add-year-pro,
+body.dark-mode .sys-clients-pending-badge {
+    background: rgba(245, 158, 11, 0.16) !important;
+    border-color: rgba(251, 191, 36, 0.4) !important;
+    color: #fcd34d !important;
+}
+
+body.dark-mode .sys-conn-bar,
+body.dark-mode .sys-backup-actions-row {
+    border-top-color: #334155;
+}
+
+body.dark-mode .sys-backups-modal-content {
+    background-color: #1e293b;
+    border-color: #334155;
+}
+
+body.dark-mode .sys-backups-body {
+    background-color: #0f172a;
+}
+
+body.dark-mode .sys-backup-latest-pill {
+    background: rgba(34, 197, 94, 0.2);
+    border-color: rgba(74, 222, 128, 0.38);
+    color: #86efac;
+}
+
+body.dark-mode .sys-backup-size-pill.is-warn,
+body.dark-mode .sys-backups-bulk-del {
+    background: rgba(239, 68, 68, 0.18);
+    border-color: rgba(248, 113, 113, 0.4);
+    color: #fca5a5;
+}
+
+@media (max-width: 360px) {
+    .sys-btn-grid-2 {
+        grid-template-columns: 1fr;
+    }
+    .sys-btn-primary,
+    .sys-btn-secondary,
+    .sys-btn-excel {
+        white-space: normal;
+        text-align: center;
+        line-height: 1.2;
+    }
 }

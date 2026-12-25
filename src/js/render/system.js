@@ -14,6 +14,60 @@ function _sysEscapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
+function _sysSyncScroll() {
+    if (typeof window.syncModalBodyScroll === 'function') {
+        window.syncModalBodyScroll();
+    } else if (typeof document !== 'undefined' && document.body) {
+        const hasOpen = Boolean(document.querySelector('.modal-overlay.open, #navMenu.open, #navMenuOverlay.open'));
+        document.body.style.overflow = '';
+        document.body.classList.toggle('no-scroll', hasOpen);
+    }
+}
+
+function _showSysToast(message, tone = 'info', durationMs = 3200) {
+    if (typeof document === 'undefined' || !document.body) return;
+    let toast = document.getElementById('sysFloatingToast');
+    if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'sysFloatingToast';
+        toast.setAttribute('role', 'status');
+        toast.setAttribute('aria-live', 'polite');
+        document.body.appendChild(toast);
+    }
+    const palette = {
+        info: { bg: '#0f172a', border: '#38bdf8', color: '#f8fafc' },
+        success: { bg: '#065f46', border: '#34d399', color: '#ecfdf5' },
+        warn: { bg: '#78350f', border: '#fbbf24', color: '#fef3c7' },
+        error: { bg: '#7f1d1d', border: '#f87171', color: '#fef2f2' }
+    };
+    const p = palette[tone] || palette.info;
+    toast.textContent = String(message || '');
+    toast.style.cssText = `
+        position: fixed;
+        left: 50%;
+        bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+        transform: translateX(-50%);
+        z-index: 4200;
+        background: ${p.bg};
+        color: ${p.color};
+        border: 1px solid ${p.border};
+        border-radius: 14px;
+        padding: 10px 16px;
+        font-size: 13px;
+        font-weight: 700;
+        box-shadow: 0 12px 28px rgba(15, 23, 42, 0.35);
+        max-width: calc(100vw - 32px);
+        text-align: center;
+        pointer-events: none;
+        opacity: 1;
+        transition: opacity 0.25s ease;
+    `;
+    if (window._sysToastTimer) clearTimeout(window._sysToastTimer);
+    window._sysToastTimer = setTimeout(() => {
+        if (toast) toast.style.opacity = '0';
+    }, durationMs);
+}
+
 function _getScriptToken() {
     return (localStorage.getItem('apps_script_token') || '').trim();
 }
@@ -316,8 +370,13 @@ async function renderAjustes(isBack = false) {
             </div>
 
             <div class="years-pill-cloud">
-                ${configuredYears.map(y => `<span class="pill-year ${String(y) === currentYearStr ? 'is-current-year' : ''}">${y}</span>`).join('')}
+                ${configuredYears.map(y => `<span class="pill-year ${String(y) === currentYearStr ? 'is-current-year' : ''}">${_sysEscapeHtml(y)}</span>`).join('')}
             </div>
+
+            <button type="button" class="sys-btn-secondary" style="width: 100%;" onclick="handleGenerateAnnualSummary(this)">
+                <span class="material-icons-round">summarize</span>
+                <span>Resumen Anual a Drive</span>
+            </button>
         </section>
     `;
 
@@ -345,6 +404,7 @@ async function renderAjustes(isBack = false) {
 
 // --- HELPERS INTERNOS DE BACKUP (SIN DUPLICACIÓN Y BLOQUEO ÚNICO DIARIO) ---
 let _autoBackupInFlight = false;
+let _anyBackupInFlight = false;
 
 function _getBackupScriptUrl() {
     let url = localStorage.getItem('apps_script_url');
@@ -456,6 +516,15 @@ async function _markAutoBackupDoneForDate(dateKey, displayTimestamp = null) {
 
 // --- LOGICA DE BACKUP EN DRIVE (manual o automática) ---
 async function performDriveBackup(isSilent = false) {
+    if (_anyBackupInFlight) {
+        console.warn("[Backup] Ya hay una copia de seguridad en curso. Omitiendo llamada simultánea.");
+        if (!isSilent) {
+            alert("Ya hay una copia de seguridad en curso. Espera unos segundos a que termine.");
+        }
+        return false;
+    }
+
+    _anyBackupInFlight = true;
     try {
         const fullData = await dataManager.exportFullBackup();
         const totalOrders = Array.isArray(fullData.orders) ? fullData.orders.length : 0;
@@ -471,10 +540,6 @@ async function performDriveBackup(isSilent = false) {
             return false;
         }
 
-        const todayKey = _getLocalDateKey(new Date());
-        if (isSilent) {
-            localStorage.setItem('last_auto_backup_date', todayKey);
-        }
         console.log(`[Backup] Exportando ${totalOrders} pedidos, ${totalClients} clientes...`);
 
         const token = _getScriptToken();
@@ -526,22 +591,15 @@ async function performDriveBackup(isSilent = false) {
             if (window.currentView === 'ajustes') renderAjustes();
             return true;
         } else {
-            if (isSilent && localStorage.getItem('last_auto_backup_date') === todayKey) {
-                localStorage.removeItem('last_auto_backup_date');
-            }
             if (!isSilent) alert("Fallo en Drive: " + (result.message || "Error al guardar la copia."));
             return false;
         }
     } catch (e) {
         console.error("Backup Error", e);
-        if (isSilent) {
-            const todayKey = _getLocalDateKey(new Date());
-            if (localStorage.getItem('last_auto_backup_date') === todayKey) {
-                localStorage.removeItem('last_auto_backup_date');
-            }
-        }
         if (!isSilent) alert("Error al realizar la copia de seguridad: " + e.message);
         return false;
+    } finally {
+        _anyBackupInFlight = false;
     }
 }
 
@@ -602,7 +660,8 @@ async function openBackupsModal() {
     }
 
     // Lock background scroll
-    document.body.style.overflow = 'hidden';
+    modal.classList.add('open');
+    _sysSyncScroll();
 
     // Modal Structure (Executive Pro Design)
     modal.innerHTML = `
@@ -634,7 +693,10 @@ async function openBackupsModal() {
             </div>
         </div>
     `;
-    modal.classList.add('open');
+    if (!modal.classList.contains('open')) {
+        modal.classList.add('open');
+        _sysSyncScroll();
+    }
 
     // Separar error de Drive del caso "no hay copias" para dar feedback claro al usuario
     let driveError = null;
@@ -724,15 +786,14 @@ async function openBackupsModal() {
         `;
     }
 
-    container.innerHTML = html;
+    if (container) container.innerHTML = html;
 }
 
 function closeBackupsModal() {
     const modal = document.getElementById('backupsModal');
     if (modal) {
         modal.classList.remove('open');
-        // Restore background scroll
-        document.body.style.overflow = '';
+        _sysSyncScroll();
     }
 }
 
@@ -740,16 +801,14 @@ async function handleDeleteRemoteFile(fileId, fileName) {
     if (!confirm(`¿Seguro que quieres eliminar definitivamente la copia "${fileName}" de Google Drive?`)) return;
     
     try {
-        let url = localStorage.getItem('apps_script_url');
-        if (!url || url.includes('/edit')) {
-            url = DEFAULT_SCRIPT_URL;
-            localStorage.setItem('apps_script_url', DEFAULT_SCRIPT_URL);
-        }
+        const url = _getBackupScriptUrl();
         const deleteUrl = _buildAppsScriptUrl(url, { action: 'delete', id: fileId });
         
         // Mostrar carga temporal
         const container = document.getElementById('backupsListContainer');
-        container.innerHTML = `<div style="text-align:center; padding: 4rem 0; color: #ef4444; font-weight: 700;">Eliminando de Drive...</div>`;
+        if (container) {
+            container.innerHTML = `<div style="text-align:center; padding: 4rem 0; color: #ef4444; font-weight: 700;">Eliminando de Drive...</div>`;
+        }
 
         const response = await _fetchWithTimeout(deleteUrl, {}, 15000);
         if (!response.ok) {
@@ -769,16 +828,24 @@ async function handleDeleteRemoteFile(fileId, fileName) {
         if (result.status === "success" || result.success) {
             // Esperar a que Apps Script cierre su ejecución antes de pedir la lista nueva,
             // de lo contrario puede devolver HTML en lugar de JSON.
-            container.innerHTML = `<div style="text-align:center; padding: 4rem 0; color: #64748b; font-weight: 700;">Actualizando lista...</div>`;
+            if (container) {
+                container.innerHTML = `<div style="text-align:center; padding: 4rem 0; color: #64748b; font-weight: 700;">Actualizando lista...</div>`;
+            }
             await new Promise(resolve => setTimeout(resolve, 900));
-            openBackupsModal();
+            const modal = document.getElementById('backupsModal');
+            if (modal && modal.classList.contains('open')) {
+                await openBackupsModal();
+            }
         } else {
             throw new Error(result.message || "Fallo al borrar");
         }
     } catch (e) {
         console.error("Delete Error:", e);
         alert("Error al eliminar la copia: " + e.message);
-        openBackupsModal(); // Restaurar vista original
+        const modal = document.getElementById('backupsModal');
+        if (modal && modal.classList.contains('open')) {
+            await openBackupsModal(); // Restaurar vista original
+        }
     }
 }
 
@@ -786,8 +853,8 @@ async function handleDeleteRemoteFile(fileId, fileName) {
 async function handleRemoteRestore(fileId, fileName) {
     if (!confirm(`¿Deseas descargar y restaurar la copia "${fileName}"? Se perderán los cambios locales no guardados.`)) return;
     
-    alert("Iniciando descarga de copia remota...");
-    const url = localStorage.getItem('apps_script_url') || DEFAULT_SCRIPT_URL;
+    _showSysToast("Iniciando descarga de copia remota...", 'info', 4000);
+    const url = _getBackupScriptUrl();
     
     try {
         console.log(`Solicitando descarga de backup ID: ${fileId} (${fileName})...`);
@@ -854,8 +921,20 @@ async function handleRemoteRestore(fileId, fileName) {
 
 // --- EXCEL LOGIC ---
 async function handleExcelExport() {
-    const res = await dataManager.exportBackupToExcel();
-    if (res.success) alert("Excel generado con éxito");
+    try {
+        const res = await dataManager.exportBackupToExcel();
+        if (!res || !res.success) {
+            alert("Error al generar Excel: " + ((res && res.message) || "Fallo desconocido."));
+            return;
+        }
+        if (res.warning) {
+            alert("Excel generado con aviso:\n\n" + res.warning);
+        } else {
+            alert("Excel generado con éxito");
+        }
+    } catch (e) {
+        alert("Error al generar Excel: " + (e.message || e));
+    }
 }
 
 async function handleExcelDriveExport(btn = null) {
@@ -869,12 +948,16 @@ async function handleExcelDriveExport(btn = null) {
     }
 
     try {
-        const url = localStorage.getItem('apps_script_url') || DEFAULT_SCRIPT_URL;
+        const url = _getBackupScriptUrl();
         const res = await dataManager.exportBackupToExcelDrive(url);
-        if (res.success) {
-            alert(`Copia completa en Excel (${res.filename}) guardada con éxito en Google Drive.`);
+        if (res && res.success) {
+            if (res.warning) {
+                alert(`Copia completa en Excel (${res.filename}) guardada en Google Drive con aviso:\n\n${res.warning}`);
+            } else {
+                alert(`Copia completa en Excel (${res.filename}) guardada con éxito en Google Drive.`);
+            }
         } else {
-            alert("Error al guardar Excel en Drive: " + res.message);
+            alert("Error al guardar Excel en Drive: " + ((res && res.message) || "Fallo desconocido."));
         }
     } catch (e) {
         alert("Error de conexión: " + e.message);
@@ -892,11 +975,14 @@ async function handleExcelImport(input) {
         if (!confirm("Se reemplazarán todos los datos actuales por los del archivo. ¿Confirmar?")) return;
 
         const res = await dataManager.importBackupFromExcel(input.files[0]);
-        if (res.success) {
-            alert("Datos restaurados con éxito");
+        if (res && res.success) {
+            const renumMsg = (res.renumberedCount && res.renumberedCount > 0)
+                ? `\n\nAviso: se renumeraron ${res.renumberedCount} ${res.renumberedCount === 1 ? 'pedido duplicado' : 'pedidos duplicados'} para evitar colisiones.`
+                : '';
+            alert("Datos restaurados con éxito" + renumMsg);
             window.location.reload();
         } else {
-            alert("Error al importar: " + res.message);
+            alert("Error al importar: " + ((res && res.message) || "Fallo desconocido."));
         }
     } catch (e) {
         alert("Error al importar: " + (e.message || e));
@@ -927,7 +1013,7 @@ async function checkConnectionStatus(isSilent = true) {
     const statusEl = document.getElementById('syncStatus');
     const urlInput = document.getElementById('scriptUrlInput');
     let url = urlInput ? urlInput.value.trim() : '';
-    if (!url) url = localStorage.getItem('apps_script_url') || DEFAULT_SCRIPT_URL;
+    if (!url || url.includes('/edit')) url = _getBackupScriptUrl();
 
     if (!url) {
         if (statusEl) {
@@ -1017,7 +1103,7 @@ function startBackupScheduler() {
     window._backupSchedulerStarted = true;
 
     const checkAndRun = async () => {
-        if (_autoBackupInFlight) return;
+        if (_autoBackupInFlight || _anyBackupInFlight) return;
 
         const now = new Date();
         const day = now.getDay();
@@ -1142,6 +1228,7 @@ function openManagementYearsModal() {
     const modal = document.getElementById('yearsModal');
     if (modal) {
         modal.classList.add('open');
+        _sysSyncScroll();
         if (typeof window.initClearableInputs === 'function') {
             window.initClearableInputs(modal);
         }
@@ -1150,18 +1237,153 @@ function openManagementYearsModal() {
 
 function closeManagementYearsModal() {
     const modal = document.getElementById('yearsModal');
-    if (modal) modal.classList.remove('open');
+    if (modal) {
+        modal.classList.remove('open');
+        _sysSyncScroll();
+    }
 }
 
 async function handleAddNewYear() {
-    const year = parseInt(document.getElementById('newYearInput').value);
-    if (!year || year < 2000 || year > 2100) return alert("Año no válido");
-    
-    if (confirm(`¿Habilitar el año ${year} en el sistema?`)) {
-        await dataManager.ensureYearExists(year);
-        alert(`Año ${year} configurado con éxito.`);
-        closeManagementYearsModal();
-        renderAjustes();
+    try {
+        const inputEl = document.getElementById('newYearInput');
+        const year = parseInt(inputEl ? inputEl.value : '', 10);
+        if (!year || year < 2000 || year > 2100) return alert("Año no válido");
+        
+        if (confirm(`¿Habilitar el año ${year} en el sistema?`)) {
+            await dataManager.ensureYearExists(year);
+            alert(`Año ${year} configurado con éxito.`);
+            closeManagementYearsModal();
+            renderAjustes();
+        }
+    } catch (e) {
+        console.error("Error al añadir nuevo año:", e);
+        alert("Error al habilitar el año: " + (e.message || e));
+    }
+}
+
+function injectAnnualSummaryModal() {
+    if (document.getElementById('annualSummaryModal')) return;
+    const now = new Date();
+    const defaultYear = now.getMonth() === 0 ? (now.getFullYear() - 1) : now.getFullYear();
+    const html = `
+        <div id="annualSummaryModal" class="modal-overlay" onclick="if(event.target && event.target.id === 'annualSummaryModal') closeAnnualSummaryModal()">
+            <div class="modal-content" style="border-radius: 22px; overflow: hidden; padding: 0; max-width: 420px; width: 92%; border: 1px solid #e2e8f0; box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.25);">
+                <div style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); padding: 16px 20px; display: flex; justify-content: space-between; align-items: center;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <div style="width: 34px; height: 34px; border-radius: 10px; background: rgba(255,255,255,0.16); display: flex; align-items: center; justify-content: center; color: #ffffff;">
+                            <span class="material-icons-round" style="font-size: 19px;">summarize</span>
+                        </div>
+                        <h2 style="font-size: 1.02rem; font-weight: 800; color: #ffffff; margin: 0;">Resumen Anual a Drive</h2>
+                    </div>
+                    <button type="button" style="background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.22); color: #ffffff; cursor: pointer; min-width: 44px; min-height: 44px; border-radius: 10px; display: flex; align-items: center; justify-content: center;" onclick="closeAnnualSummaryModal()" aria-label="Cerrar">
+                        <span class="material-icons-round" style="font-size: 20px;">close</span>
+                    </button>
+                </div>
+                <div style="padding: 20px; background: var(--surface-card, #ffffff);">
+                    <p style="font-size: 0.85rem; color: var(--text-muted, #64748b); margin: 0 0 14px; font-weight: 600; line-height: 1.45;">
+                        ¿De qué año deseas generar y subir el resumen Excel a Google Drive?
+                    </p>
+                    <div class="sys-field-group" style="margin-bottom: 16px;">
+                        <label class="sys-field-label" for="annualSummaryYearInput">Año del resumen (YYYY)</label>
+                        <input type="number" id="annualSummaryYearInput" inputmode="numeric" min="2000" max="2100" step="1"
+                               class="sys-input-control" data-no-clear="true"
+                               style="font-size: 1rem; min-height: 44px;"
+                               value="${defaultYear}" placeholder="Ej: ${defaultYear}">
+                    </div>
+                    <div class="sys-actions-grid">
+                        <button type="button" class="sys-btn-secondary" style="min-height: 44px;" onclick="closeAnnualSummaryModal()">
+                            <span class="material-icons-round">close</span>
+                            <span>Cancelar</span>
+                        </button>
+                        <button type="button" class="sys-btn-primary" style="min-height: 44px;" onclick="confirmGenerateAnnualSummary()">
+                            <span class="material-icons-round">cloud_upload</span>
+                            <span>Generar y Subir</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+    document.body.insertAdjacentHTML('beforeend', html);
+}
+
+function closeAnnualSummaryModal() {
+    const modal = document.getElementById('annualSummaryModal');
+    if (modal) {
+        modal.classList.remove('open');
+        _sysSyncScroll();
+    }
+}
+
+async function handleGenerateAnnualSummary(btn = null) {
+    injectAnnualSummaryModal();
+    window._annualSummaryTriggerBtn = (btn && btn.tagName === 'BUTTON') ? btn : null;
+    const now = new Date();
+    const defaultYear = now.getMonth() === 0 ? (now.getFullYear() - 1) : now.getFullYear();
+    const inputEl = document.getElementById('annualSummaryYearInput');
+    if (inputEl) inputEl.value = String(defaultYear);
+
+    const modal = document.getElementById('annualSummaryModal');
+    if (modal) {
+        modal.classList.add('open');
+        _sysSyncScroll();
+        setTimeout(() => {
+            if (inputEl) {
+                inputEl.focus();
+                if (typeof inputEl.select === 'function') inputEl.select();
+            }
+        }, 50);
+    }
+}
+
+async function confirmGenerateAnnualSummary() {
+    const inputEl = document.getElementById('annualSummaryYearInput');
+    const trimmedYear = String(inputEl ? inputEl.value : '').trim();
+    if (!/^\d{4}$/.test(trimmedYear)) {
+        alert("Año no válido. Introduce 4 dígitos (entre 2000 y 2100).");
+        return;
+    }
+    const year = parseInt(trimmedYear, 10);
+    if (!year || year < 2000 || year > 2100) {
+        alert("Año no válido. Debe estar entre 2000 y 2100.");
+        return;
+    }
+
+    closeAnnualSummaryModal();
+
+    const safeBtn = (window._annualSummaryTriggerBtn && window._annualSummaryTriggerBtn.tagName === 'BUTTON')
+        ? window._annualSummaryTriggerBtn
+        : null;
+    const orig = safeBtn ? safeBtn.innerHTML : '';
+    if (safeBtn) {
+        safeBtn.innerHTML = '<span class="material-icons-round animate-spin">sync</span> Generando...';
+        safeBtn.disabled = true;
+    }
+
+    const now = new Date();
+    try {
+        const res = await dataManager.generateAnnualSummaryToDrive(year);
+        if (res && res.success) {
+            if (dataManager && dataManager.db && year < now.getFullYear()) {
+                await dataManager.db.put('config', {
+                    key: `annual_summary_done_${year}`,
+                    done: true,
+                    filename: res.filename,
+                    year,
+                    timestamp: now.toISOString()
+                });
+            }
+            alert(`Resumen anual (${res.filename}) guardado con éxito en Google Drive.`);
+        } else {
+            alert("Error al generar el resumen anual: " + ((res && res.message) || "Fallo desconocido."));
+        }
+    } catch (e) {
+        alert("Error de conexión: " + (e.message || e));
+    } finally {
+        if (safeBtn) {
+            safeBtn.innerHTML = orig;
+            safeBtn.disabled = false;
+        }
     }
 }
 
@@ -1181,6 +1403,10 @@ window.testConnection = testConnection;
 window.openManagementYearsModal = openManagementYearsModal;
 window.closeManagementYearsModal = closeManagementYearsModal;
 window.handleAddNewYear = handleAddNewYear;
+window.handleGenerateAnnualSummary = handleGenerateAnnualSummary;
+window.closeAnnualSummaryModal = closeAnnualSummaryModal;
+window.confirmGenerateAnnualSummary = confirmGenerateAnnualSummary;
+window.closeBackupsModal = closeBackupsModal;
 
 // Iniciar se gestiona desde main.js
 
@@ -1218,20 +1444,25 @@ window.handleDeleteMultipleRemoteFiles = async function() {
         for (let i = 0; i < checkboxes.length; i++) {
             const fileId = checkboxes[i].dataset.fileId || checkboxes[i].value;
             const deleteUrl = _buildAppsScriptUrl(url, { action: 'delete', id: fileId });
-            const response = await _fetchWithTimeout(deleteUrl, {}, 15000);
-            if (!response.ok) {
-                failedCount++;
-                continue;
-            }
-            const text = await response.text();
-            let result = null;
             try {
-                result = JSON.parse(text);
-            } catch (jsonErr) {
-                failedCount++;
-                continue;
-            }
-            if (!(result && (result.status === 'success' || result.success))) {
+                const response = await _fetchWithTimeout(deleteUrl, {}, 15000);
+                if (!response.ok) {
+                    failedCount++;
+                    continue;
+                }
+                const text = await response.text();
+                let result = null;
+                try {
+                    result = JSON.parse(text);
+                } catch (jsonErr) {
+                    failedCount++;
+                    continue;
+                }
+                if (!(result && (result.status === 'success' || result.success))) {
+                    failedCount++;
+                }
+            } catch (fileErr) {
+                console.warn(`Error al eliminar copia ${fileId}:`, fileErr);
                 failedCount++;
             }
         }

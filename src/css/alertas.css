@@ -255,3 +255,87 @@
     font-size: 13.5px;
     font-weight: 600;
 }
+
+/* Modo oscuro */
+body.dark-mode .alerts-filter-card,
+body.dark-mode .alert-card {
+    background: #1e293b;
+    border-color: #334155;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+body.dark-mode .alerts-filter-count,
+body.dark-mode .alert-card-title {
+    color: #f8fafc;
+}
+
+body.dark-mode .alerts-filter-label,
+body.dark-mode .alert-card-meta,
+body.dark-mode .alert-card-dot,
+body.dark-mode .alert-card-last,
+body.dark-mode .alerts-empty-state {
+    color: #94a3b8;
+}
+
+body.dark-mode .alert-card-location {
+    color: #cbd5e1;
+}
+
+body.dark-mode .alerts-filter-card.is-overdue .alerts-filter-count {
+    color: #f87171;
+}
+
+body.dark-mode .alerts-filter-card.is-ok .alerts-filter-count {
+    color: #4ade80;
+}
+
+body.dark-mode .alerts-filter-card.is-all.is-active {
+    background: #0284c7;
+    border-color: #38bdf8;
+}
+
+body.dark-mode .alerts-filter-card.is-overdue.is-active {
+    background: rgba(239, 68, 68, 0.2);
+    border-color: #ef4444;
+}
+
+body.dark-mode .alerts-filter-card.is-overdue.is-active .alerts-filter-label {
+    color: #fca5a5;
+}
+
+body.dark-mode .alerts-filter-card.is-ok.is-active {
+    background: rgba(16, 185, 129, 0.2);
+    border-color: #10b981;
+}
+
+body.dark-mode .alerts-filter-card.is-ok.is-active .alerts-filter-label {
+    color: #86efac;
+}
+
+body.dark-mode .alert-card:active {
+    background: #0f172a;
+}
+
+body.dark-mode .alert-card.red-theme {
+    border-color: rgba(239, 68, 68, 0.45);
+}
+
+body.dark-mode .alert-card.green-theme {
+    border-color: rgba(16, 185, 129, 0.4);
+}
+
+body.dark-mode .red-theme .alert-card-badge {
+    background: rgba(239, 68, 68, 0.18);
+    border-color: rgba(248, 113, 113, 0.38);
+    color: #fca5a5;
+}
+
+body.dark-mode .green-theme .alert-card-badge {
+    background: rgba(16, 185, 129, 0.18);
+    border-color: rgba(52, 211, 153, 0.38);
+    color: #86efac;
+}
+
+body.dark-mode .alert-card-pin {
+    color: #fbbf24;
+}

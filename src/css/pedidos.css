@@ -236,10 +236,11 @@
 .pedidos-filter-summary-info {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px 6px;
     min-width: 0;
-    flex-wrap: nowrap;
-    white-space: nowrap;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    line-height: 1.25;
 }
 
 .pedidos-filter-summary-sep {
@@ -247,14 +248,14 @@
 }
 
 .pedidos-clear-filter-btn {
-    min-height: 30px;
-    padding: 0 10px;
+    min-height: 44px;
+    padding: 0 12px;
     border-radius: 999px;
     border: 1px solid currentColor;
     background: rgba(255, 255, 255, 0.85);
     color: inherit;
     font-family: inherit;
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 800;
     display: inline-flex;
     align-items: center;
@@ -722,4 +723,138 @@ input:checked+.slider:before {
     display: flex;
     align-items: center;
     justify-content: center;
+}
+
+/* Modo oscuro completo para Pedidos y modales de exportación */
+body.dark-mode .pedidos-fixed-controls,
+body.dark-mode .pedidos-view-main,
+body.dark-mode .pedidos-list {
+    background-color: #0f172a;
+}
+
+body.dark-mode .pedidos-kpi-card {
+    background: #1e293b;
+    border-color: #334155;
+}
+
+body.dark-mode .pedidos-kpi-card.is-almacen {
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.16) 0%, rgba(217, 119, 6, 0.12) 100%);
+    border-color: rgba(251, 191, 36, 0.42);
+    border-left-color: #f59e0b;
+}
+
+body.dark-mode .pedidos-kpi-card.is-almacen .pedidos-kpi-label,
+body.dark-mode .pedidos-kpi-card.is-almacen .pedidos-kpi-amount {
+    color: #fcd34d;
+}
+
+body.dark-mode .pedidos-kpi-card.is-almacen .pedidos-kpi-count {
+    background: rgba(15, 23, 42, 0.55);
+    border-color: rgba(251, 191, 36, 0.35);
+    color: #fde68a;
+}
+
+body.dark-mode .pedidos-kpi-card.is-tampo {
+    background: linear-gradient(135deg, rgba(37, 99, 235, 0.18) 0%, rgba(29, 78, 216, 0.12) 100%);
+    border-color: rgba(96, 165, 250, 0.42);
+    border-left-color: #3b82f6;
+}
+
+body.dark-mode .pedidos-kpi-card.is-tampo .pedidos-kpi-label,
+body.dark-mode .pedidos-kpi-card.is-tampo .pedidos-kpi-amount {
+    color: #93c5fd;
+}
+
+body.dark-mode .pedidos-kpi-card.is-tampo .pedidos-kpi-count {
+    background: rgba(15, 23, 42, 0.55);
+    border-color: rgba(96, 165, 250, 0.35);
+    color: #bfdbfe;
+}
+
+body.dark-mode .pedidos-table-header {
+    background-color: #1e293b;
+    border-color: #334155;
+    color: #94a3b8;
+}
+
+body.dark-mode .pedidos-filter-summary-bar {
+    background: rgba(56, 189, 248, 0.14);
+    border-bottom-color: rgba(56, 189, 248, 0.35);
+    color: #7dd3fc;
+}
+
+body.dark-mode .pedido-row {
+    background-color: #1e293b;
+    border-color: #334155;
+}
+
+body.dark-mode .pedido-row.status-servido {
+    background-color: rgba(22, 163, 74, 0.12);
+    border-color: rgba(74, 222, 128, 0.3);
+    border-left-color: #22c55e;
+}
+
+body.dark-mode .pedido-row.status-tampo {
+    background-color: rgba(37, 99, 235, 0.14);
+    border-color: rgba(96, 165, 250, 0.32);
+    border-left-color: #3b82f6;
+}
+
+body.dark-mode .pedido-row.status-almacen {
+    background-color: rgba(245, 158, 11, 0.12);
+    border-color: rgba(251, 191, 36, 0.32);
+    border-left-color: #f59e0b;
+}
+
+body.dark-mode .pedido-num-pill {
+    background-color: #0f172a;
+    border-color: rgba(56, 189, 248, 0.35);
+    color: #7dd3fc;
+}
+
+body.dark-mode .p-shop,
+body.dark-mode .p-amount {
+    color: #f8fafc;
+}
+
+body.dark-mode .pedido-meta-date,
+body.dark-mode .pedido-meta-date .material-icons-round,
+body.dark-mode .pedido-card-note {
+    color: #94a3b8;
+}
+
+body.dark-mode .pedido-status-badge.status-servido {
+    background-color: rgba(22, 163, 74, 0.2);
+    border-color: rgba(74, 222, 128, 0.4);
+    color: #86efac;
+}
+
+body.dark-mode .pedido-status-badge.status-tampo,
+body.dark-mode .pedido-status-badge.status-tampo-soft,
+body.dark-mode .p-amount-pending {
+    background-color: rgba(37, 99, 235, 0.22);
+    border-color: rgba(96, 165, 250, 0.4);
+    color: #93c5fd;
+}
+
+body.dark-mode .pedido-status-badge.status-almacen {
+    background-color: rgba(245, 158, 11, 0.2);
+    border-color: rgba(251, 191, 36, 0.4);
+    color: #fcd34d;
+}
+
+body.dark-mode #orderModal .modal-content,
+body.dark-mode #exportPedidosModal .modal-content,
+body.dark-mode #previewPedidosModal .modal-content,
+body.dark-mode #orderModal .modal-actions,
+body.dark-mode #exportPedidosModal .modal-actions {
+    background-color: #1e293b;
+    border-color: #334155;
+    color: #f1f5f9;
+}
+
+body.dark-mode .btn-load-more-pedidos {
+    background: #1e293b !important;
+    border-color: #334155 !important;
+    color: #38bdf8 !important;
 }

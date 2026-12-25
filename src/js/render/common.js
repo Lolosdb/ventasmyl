@@ -57,19 +57,171 @@ function parseIntegerEuro(val) {
     }
     let s = String(val ?? '').trim().replace(/[\s€]/g, '');
     if (!s) return NaN;
-    if (s.includes(',')) {
-        s = s.replace(/\./g, '').replace(',', '.');
-    } else {
-        s = s.replace(/\./g, '');
+
+    let sign = '';
+    if (s.startsWith('-') || s.startsWith('+')) {
+        sign = s[0];
+        s = s.slice(1);
     }
-    const num = parseFloat(s);
+    if (!s || !/^[\d.,]+$/.test(s)) return NaN;
+
+    const hasComma = s.includes(',');
+    const hasDot = s.includes('.');
+
+    if (hasComma && hasDot) {
+        // El último separador es decimal; los anteriores son miles
+        if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+            s = s.replace(/\./g, '').replace(',', '.');
+        } else {
+            s = s.replace(/,/g, '');
+        }
+    } else if (hasComma) {
+        const commaCount = (s.match(/,/g) || []).length;
+        if (commaCount > 1) {
+            const parts = s.split(',');
+            const last = parts[parts.length - 1];
+            const middleOk = parts.slice(1, -1).every(g => /^\d{3}$/.test(g));
+            if (middleOk && /^\d{1,2}$/.test(last)) {
+                s = parts.slice(0, -1).join('') + '.' + last;
+            } else if (parts.slice(1).every(g => /^\d{3}$/.test(g))) {
+                s = parts.join('');
+            } else {
+                return NaN;
+            }
+        } else {
+            s = s.replace(',', '.');
+        }
+    } else if (hasDot) {
+        const parts = s.split('.');
+        const last = parts[parts.length - 1];
+        if (parts.length === 2) {
+            // 3 dígitos tras el punto -> separador de miles; 1-2 (u otros) -> decimal redondeado
+            if (/^\d{3}$/.test(last) && parts[0].length >= 1) {
+                s = parts.join('');
+            } else if (parts[0].length >= 1 && last.length >= 1) {
+                s = `${parts[0]}.${last}`;
+            } else {
+                return NaN;
+            }
+        } else {
+            const middleOk = parts.slice(1, -1).every(g => /^\d{3}$/.test(g));
+            if (parts[0].length >= 1 && middleOk && /^\d{1,2}$/.test(last)) {
+                // p.ej. 1.234.50 -> último punto decimal
+                s = parts.slice(0, -1).join('') + '.' + last;
+            } else if (parts[0].length >= 1 && parts.slice(1).every(g => /^\d{3}$/.test(g))) {
+                // p.ej. 1.234.567 -> separadores de miles
+                s = parts.join('');
+            } else {
+                return NaN;
+            }
+        }
+    }
+
+    if (!/^\d+(\.\d+)?$/.test(s)) return NaN;
+    const num = parseFloat(sign + s);
     return Number.isFinite(num) ? Math.round(num) : NaN;
+}
+
+function extractPrimaryPhone(raw) {
+    const str = String(raw ?? '').trim();
+    if (!str) return '';
+    const primaryPart = str.split(/\s*[\/,;|]\s*|\s+y\s+/i)[0] || '';
+    const cleaned = primaryPart.replace(/[^\d+]/g, '');
+    if (!cleaned) return '';
+    const normalized = cleaned.startsWith('+')
+        ? '+' + cleaned.slice(1).replace(/\+/g, '')
+        : cleaned.replace(/\+/g, '');
+    return /\d/.test(normalized) ? normalized : '';
+}
+
+function parseValidCoords(lat, lng) {
+    if (lat === null || lat === undefined || lng === null || lng === undefined) return null;
+    const latStr = String(lat).trim().replace(',', '.');
+    const lngStr = String(lng).trim().replace(',', '.');
+    if (!latStr || !lngStr) return null;
+    const parsedLat = Number(latStr);
+    const parsedLng = Number(lngStr);
+    if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) return null;
+    if (parsedLat < -90 || parsedLat > 90 || parsedLng < -180 || parsedLng > 180) return null;
+    if (parsedLat === 0 && parsedLng === 0) return null;
+    return { lat: parsedLat, lng: parsedLng };
+}
+
+function syncModalBodyScroll() {
+    if (typeof document === 'undefined' || !document.body) return;
+    const hasOpen = Boolean(
+        document.querySelector('.modal-overlay.open, #navMenu.open, #navMenuOverlay.open, .nav-menu-overlay.open')
+    );
+    document.body.style.overflow = '';
+    if (hasOpen) {
+        document.body.classList.add('no-scroll');
+    } else {
+        document.body.classList.remove('no-scroll');
+    }
+}
+
+function applyThemeColorMeta() {
+    if (typeof document === 'undefined') return;
+    const isDark = Boolean(document.body && document.body.classList.contains('dark-mode'));
+    const color = isDark ? '#0f172a' : '#0284c7';
+    let meta = document.getElementById('app-theme-color') || document.querySelector('meta[name="theme-color"]');
+    if (!meta && document.head) {
+        meta = document.createElement('meta');
+        meta.setAttribute('name', 'theme-color');
+        meta.id = 'app-theme-color';
+        document.head.appendChild(meta);
+    }
+    if (meta) {
+        meta.setAttribute('content', color);
+    }
+}
+
+function stopVoiceDictationIfActive() {
+    const rec = window._activeSpeechRecognition;
+    const prevRestore = window._activeSpeechRestoreBtn;
+    if (!rec && !prevRestore) return false;
+    window._activeSpeechSessionId = (window._activeSpeechSessionId || 0) + 1;
+    try {
+        if (rec) rec.stop();
+    } catch (e) {
+        // Ignorar si ya estaba detenido
+    }
+    if (typeof prevRestore === 'function') {
+        try { prevRestore(); } catch (e) {}
+    }
+    window._activeSpeechRecognition = null;
+    window._activeSpeechBtn = null;
+    window._activeSpeechRestoreBtn = null;
+    return true;
 }
 
 window.escapeHtml = escapeHtml;
 window.parseLocaleNumber = parseLocaleNumber;
 window.parseIntegerEuro = parseIntegerEuro;
+window.extractPrimaryPhone = extractPrimaryPhone;
+window.parseValidCoords = parseValidCoords;
+window.syncModalBodyScroll = syncModalBodyScroll;
+window.applyThemeColorMeta = applyThemeColorMeta;
+window.stopVoiceDictationIfActive = stopVoiceDictationIfActive;
 window._pendingClientOpsCount = window._pendingClientOpsCount || 0;
+
+if (typeof document !== 'undefined') {
+    const initThemeColorSync = () => {
+        applyThemeColorMeta();
+        if (document.body && typeof MutationObserver !== 'undefined' && !window._themeColorObserver) {
+            window._themeColorObserver = new MutationObserver(() => applyThemeColorMeta());
+            window._themeColorObserver.observe(document.body, {
+                attributes: true,
+                attributeFilter: ['class']
+            });
+        }
+    };
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initThemeColorSync);
+    } else {
+        initThemeColorSync();
+    }
+}
 
 window.refreshHeaderPendingBadge = async function() {
     try {
@@ -98,7 +250,11 @@ function getCommonHeaderHtml(title, options = {}) {
     const pendingCount = window._pendingClientOpsCount || 0;
 
     if (typeof setTimeout === 'function') {
-        setTimeout(() => {
+        if (window._headerPendingBadgeTimer) {
+            clearTimeout(window._headerPendingBadgeTimer);
+        }
+        window._headerPendingBadgeTimer = setTimeout(() => {
+            window._headerPendingBadgeTimer = null;
             if (typeof window.refreshHeaderPendingBadge === 'function') {
                 window.refreshHeaderPendingBadge();
             }
@@ -186,7 +342,7 @@ function openNavMenu() {
     menuOverlay.classList.remove('is-instant');
     requestAnimationFrame(() => {
         menuOverlay.classList.add('open');
-        document.body.classList.add('no-scroll');
+        syncModalBodyScroll();
     });
 }
 
@@ -199,7 +355,7 @@ function closeNavMenu(instant = false) {
             menuOverlay.classList.remove('is-instant');
         }
         menuOverlay.classList.remove('open');
-        document.body.classList.remove('no-scroll');
+        syncModalBodyScroll();
     }
 }
 
@@ -340,6 +496,9 @@ function formatCurrency(amount, decimals = 0) {
     
     // Formateo manual para asegurar puntos de miles (Estilo España)
     let fixedNum = num.toFixed(decimals);
+    if (/^-0(\.0+)?$/.test(fixedNum)) {
+        fixedNum = fixedNum.slice(1);
+    }
     let [integerPart, decimalPart] = fixedNum.split('.');
     
     // Añadir puntos de miles
@@ -380,8 +539,9 @@ const MANUAL_SECTIONS = [
         intro: 'La pantalla principal está pensada para usarla cómodamente con una mano desde el móvil en vertical.',
         items: [
             { label: 'Barra inferior fija', text: 'Tienes acceso directo en cualquier momento a tus 6 vistas principales: Dash, Pedidos, Totales, Clientes, Alertas y Mapa.' },
-            { label: 'Menú Más Opciones (≡)', text: 'Arriba a la derecha abre el menú lateral con los informes históricos (Ventas Mensuales, Facturación Real, Comisiones, Ideas de Visita, Medias Mensuales, Ranking Clientes), Objetivos, Backups y este Manual.' },
-            { label: 'Búsqueda por voz y limpieza rápida', text: 'Todos los buscadores principales incluyen micrófono para dictar en español sin escribir y botón × para borrar la búsqueda al instante.' }
+            { label: 'Menú Más Opciones (≡)', text: 'Arriba a la derecha abre el menú lateral con Cartera (Posibles Clientes), Análisis (Ventas Mensuales, Facturación Real, Comisiones, Ideas de Visita, Medias Mensuales, Ranking Clientes), Objetivos, Backups y este Manual.' },
+            { label: 'Búsqueda por voz y limpieza rápida', text: 'Los buscadores principales incluyen micrófono para dictar en español sin escribir y botón × para borrar la búsqueda al instante.' },
+            { label: 'Aviso de pendientes en cabecera', text: 'Si haces cambios en clientes sin cobertura, arriba aparece un icono de nube con el contador; al pulsar te lleva a Clientes para subirlos o se sincronizan solos al recuperar conexión.' }
         ]
     },
     {
@@ -394,9 +554,9 @@ const MANUAL_SECTIONS = [
         intro: 'Es tu centro de control diario para saber en segundos cuánto llevas vendido este mes y qué tienes pendiente hoy.',
         items: [
             { label: 'Selector de mes (< HOY >)', text: 'Cambia de mes o vuelve rápidamente al mes actual pulsando HOY.' },
-            { label: 'Accesos rápidos', text: 'Abre Departamentos, Calendario (actividad diaria) y Notas visita. Si hay recordatorios vencidos o de hoy, verás un aviso destacado para atenderlos.' },
+            { label: 'Accesos rápidos', text: 'Abre Departamentos, Calendario (actividad diaria) y Notas visita. Al abrir la app, si hay recordatorios vencidos o de hoy, verás un aviso destacado para atenderlos.' },
             { label: 'Tarjeta VENTAS DEL MES', text: 'Muestra el total acumulado, el progreso automático hacia tu objetivo mensual (tramos 3%, 4% y 5%) y la comparativa frente al mismo mes del año anterior.' },
-            { label: 'Informe Completo', text: 'Botón en la barra superior para generar y revisar un resumen completo de tu actividad.' },
+            { label: 'Informe Completo', text: 'Botón en la barra superior que abre el Informe Estratégico (con vista previa y descarga en Excel). Se genera manualmente cuando tú quieras y admite rangos Desde/Hasta que cruzan de un año a otro.' },
             { label: 'Análisis del mes', text: 'Incluye ventas por semanas laborables, gráfico comparativo (Ant. vs Actual), clientes activos y alertas de tiendas VIP que llevan tiempo sin pedir.' }
         ]
     },
@@ -409,10 +569,11 @@ const MANUAL_SECTIONS = [
         tone: 'green',
         intro: 'Registra cada venta al momento y controla fácilmente qué pedidos siguen pendientes de preparación o facturación.',
         items: [
-            { label: 'Resumen fijo superior', text: 'Siempre ves arriba el número e importe de pedidos en Almacén y los de Falta Tampo (calculando el importe pendiente).' },
-            { label: 'Nuevo pedido (+)', text: 'Genera el número anual automático (ej. 2026-001), te deja elegir o buscar cliente, anotar el importe, marcar S/ Tampo (completo o parcial), añadir notas y señalar si es Nuevo Cliente.' },
-            { label: 'Buscador e Informe', text: 'Filtra al instante por Nº de pedido o tienda (también por voz) y usa el botón Informe arriba para exportar o revisar listados.' },
-            { label: 'Estados de pedido', text: 'Almacén (pendiente normal), S/ Tampo (sin o con parte pendiente de tampografía) y Todo (facturado al 100%). Pulsa cualquier pedido para editarlo o cambiar su estado.' }
+            { label: 'Resumen fijo superior', text: 'Siempre ves arriba el número e importe de pedidos en Almacén y los de Falta Tampo (calculando el importe pendiente). Puedes pulsarlos para filtrar la lista.' },
+            { label: 'Nuevo pedido (+)', text: 'Asigna el número correlativo automático del año empezando en 1 (guardado internamente como AÑO-N, p. ej. AÑO-1) según la fecha elegida. Permite elegir o buscar cliente, anotar importe, marcar S/ Tampo (completo o parcial), añadir notas y señalar si es Nuevo Cliente.' },
+            { label: 'Buscador e Informe', text: 'Filtra al instante por Nº de pedido o tienda (también por voz) y usa el botón Informe arriba para exportar listados.' },
+            { label: 'Estados de pedido', text: 'Almacén (pendiente normal), S/ Tampo (sin o con parte pendiente de tampografía) y Facturado (todo facturado al 100%). Pulsa cualquier pedido para editarlo o cambiar su estado.' },
+            { label: 'Cifras redondas', text: 'Los importes se gestionan siempre en cifras redondas (sin decimales ni negativos).' }
         ]
     },
     {
@@ -438,44 +599,60 @@ const MANUAL_SECTIONS = [
         tone: 'teal',
         intro: 'Tu agenda comercial completa, preparada para buscar una tienda, contactar en un toque y anotar tus visitas.',
         items: [
-            { label: 'Panel superior de acciones', text: 'Crea un Nuevo Cliente, abre el radar Clientes Cerca o gestiona tus datos con Importar Excel, Bajar Drive y Subir Drive (con aviso automático si hay cambios pendientes offline).' },
+            { label: 'Pestañas y acciones rápidas', text: 'Alterna arriba entre Clientes y Posibles, crea un Nuevo Cliente, abre el radar Clientes Cerca o filtra por zona (Asturias, Cantabria, León, Galicia). Si hay cambios pendientes offline verás un aviso para subirlos a Drive.' },
             { label: 'Buscador inteligente', text: 'Localiza cualquier tienda por nombre, código o población mediante texto o dictado por voz.' },
-            { label: 'Ficha completa', text: 'Consulta código, contacto, correo y teléfonos; llama, abre WhatsApp o inicia navegación GPS en un toque, registra notas de visita con recordatorios y revisa todo su historial de pedidos.' },
+            { label: 'Ficha completa', text: 'Consulta código, contacto, correo, NIF, horario y teléfonos (pulsa un dato para copiarlo); usa Cómo llegar, Llamar, Whatsapp o Mail, guarda nota fija o notas de visita con recordatorio, revisa el historial (año actual y total) y pulsa Nuevo pedido.' },
             { label: 'Captura GPS', text: 'Al crear o editar un cliente puedes guardar tu ubicación actual para situarlo con exactitud en el mapa y en las rutas.' }
+        ],
+        tip: 'Para importar un Excel de clientes o bajar/subir la lista de clientes a Google Drive, entra en ≡ → Backups → Clientes (Excel y Drive).'
+    },
+    {
+        id: 'manual-sec-posibles',
+        num: '06 · Prospección',
+        shortTitle: 'Posibles',
+        title: 'Posibles Clientes',
+        icon: 'person_search',
+        tone: 'amber',
+        intro: 'Gestiona tiendas en prospección sin mezclarlas con tu cartera activa hasta que te hagan el primer pedido.',
+        items: [
+            { label: 'Acceso directo', text: 'Entra desde la pestaña Posibles dentro de Clientes o desde ≡ → Cartera → Posibles Clientes.' },
+            { label: 'Filtros y seguimiento', text: 'Filtra por comunidad (Asturias, Cantabria, León, Galicia) y por estado (Nuevo, Visitado, Interesado o Descartado), y controla avisos de próxima visita (vencidos o de hoy).' },
+            { label: 'Notas y sincronización', text: 'Registra notas con historial y sincroniza con Google Drive usando el botón de nube; los cambios guardados sin cobertura se suben solos al recuperar red.' },
+            { label: 'Convertir en cliente real', text: 'Desde la ficha puedes convertir el posible en cliente: se abre Nuevo Cliente con sus datos precargados (incluidas notas y GPS) y, al guardar con su código, sale automáticamente de Posibles.' }
         ]
     },
     {
         id: 'manual-sec-alertas',
-        num: '06 · Seguimiento',
+        num: '07 · Seguimiento',
         shortTitle: 'Alertas',
         title: 'Alertas de Clientes',
         icon: 'notifications',
         tone: 'rose',
         intro: 'Evita que tus clientes habituales se enfríen detectando quién lleva demasiado tiempo sin hacer pedido.',
         items: [
-            { label: 'Orden automático por urgencia', text: 'Ordena los clientes con actividad este año de mayor a menor número de días desde su último pedido.' },
+            { label: 'Solo actividad del año en curso', text: 'Muestra los clientes con pedidos registrados en el año actual, ordenados de mayor a menor número de días desde su último pedido.' },
             { label: 'Filtros rápidos', text: 'Alterna en un toque entre Todos, +45 días (prioritarios para contactar) y Al día.' },
-            { label: 'Acción directa', text: 'Desde la propia alerta puedes buscar por tienda, población o provincia, ver la ficha, llamar o escribir por WhatsApp.' }
+            { label: 'Acción directa', text: 'Busca por tienda, población o provincia (texto o voz), abre la ficha, llama o escribe por WhatsApp.' }
         ]
     },
     {
         id: 'manual-sec-mapa',
-        num: '07 · Territorio',
+        num: '08 · Territorio',
         shortTitle: 'Mapa',
         title: 'Mapa Interactivo y Radar',
         icon: 'map',
         tone: 'blue',
-        intro: 'Visualiza toda tu cartera geolocalizada sobre el mapa para planificar desplazamientos y aprovechar cada viaje.',
+        intro: 'Visualiza tu cartera y tus posibles clientes geolocalizados para planificar desplazamientos y aprovechar cada viaje.',
         items: [
-            { label: 'Filtros de estado y buscador', text: 'Filtra marcadores entre Todos, Al día, +45 días o Sin ped., y busca tiendas o localidades por texto o voz.' },
-            { label: 'Radar ¿Quién tengo cerca ahora?', text: 'Usa el GPS de tu móvil para mostrarte los clientes más próximos ordenados por distancia real y actuar al instante.' },
-            { label: 'Agrupación y navegación', text: 'Los puntos cercanos se agrupan en clusters para mantener el mapa limpio; al tocar un cliente puedes abrir su ruta directa en Google Maps.' }
+            { label: 'Filtros de estado y buscador', text: 'Filtra marcadores entre Al día, +45d, Sin ped. (calculados con los pedidos del año en curso) y Posibles (chincheta diferenciada), además de buscar tiendas o localidades por texto o voz.' },
+            { label: 'Radar Clientes Cerca', text: 'Usa el GPS de tu móvil para mostrarte los clientes más próximos ordenados por distancia real y actuar al instante.' },
+            { label: 'Agrupación y navegación', text: 'Los puntos cercanos se agrupan en clusters para mantener el mapa limpio; al tocar un punto puedes abrir su ruta directa en Google Maps.' }
         ],
         tip: 'El mapa almacena en caché las zonas que vas consultando para ayudarte incluso en zonas con cobertura limitada.'
     },
     {
         id: 'manual-sec-analisis',
-        num: '08 · Menú ≡',
+        num: '09 · Menú ≡',
         shortTitle: 'Análisis',
         title: 'Análisis Comercial Avanzado',
         icon: 'analytics',
@@ -493,33 +670,56 @@ const MANUAL_SECTIONS = [
     },
     {
         id: 'manual-sec-objetivos',
-        num: '09 · Metas y Equipo',
+        num: '10 · Metas y Equipo',
         shortTitle: 'Objetivos',
         title: 'Objetivos y Departamentos',
         icon: 'ads_click',
         tone: 'indigo',
         intro: 'Define tus metas económicas anuales y ten siempre a mano el directorio interno de la empresa.',
         items: [
-            { label: 'Objetivos Mensuales (≡ → Objetivos)', text: 'Configura mes a mes los importes objetivo de cada tramo (3%, 4% y 5%). Cada año conserva su propio histórico sin alterar años anteriores.' },
+            { label: 'Objetivos Mensuales (≡ → Objetivos)', text: 'Configura mes a mes los importes objetivo de cada tramo (3%, 4% y 5%) para el año elegido. Cada año conserva su propio histórico sin alterar años anteriores.' },
             { label: 'Objetivos Trimestrales (≡ → Objetivos)', text: 'Selector de año y tarjetas para 1er Trimestre (Ene–Mar), 2º (Abr–Jun), 3er (Jul–Sep) y 4º (Oct–Dic), con cálculo automático de facturado y estado (Conseguido, En curso, No conseguido o Pendiente).' },
-            { label: 'Departamentos (desde Dash)', text: 'Agenda interna para guardar responsables y pulsar directamente sobre su teléfono, WhatsApp o correo.' }
+            { label: 'Departamentos (desde Dash)', text: 'Agenda interna con buscador por voz, copia rápida de datos y botones para llamar, escribir por WhatsApp, enviar correo o consultar funciones.' }
         ]
     },
     {
+        id: 'manual-sec-cambio-ano',
+        num: '11 · Automatismos',
+        shortTitle: 'Cambio año',
+        title: 'Qué hace la app al cambiar de año',
+        icon: 'event_repeat',
+        tone: 'green',
+        intro: 'Al cerrar un año y empezar uno nuevo, la app realiza estos pasos automáticamente al abrirla para ahorrarte trabajo y evitar errores:',
+        items: [
+            { label: 'Autorrelleno de ventas', text: 'Del 1 de febrero a diciembre rellena el mes anterior sumando sus pedidos. Para diciembre se activa a partir del 23 de diciembre (y si aún suma 0 € o quedó pendiente, vuelve a intentarlo al abrir en los últimos días o en enero). Nunca pisa un importe manual mayor que 0 ni rellena si no hay pedidos.' },
+            { label: 'Nuevo ejercicio automático', text: 'Al arrancar por primera vez en enero crea automáticamente las columnas del nuevo año en Ventas Mensuales (sales_history) y Facturación Real (invoice_history).' },
+            { label: 'Objetivos del nuevo año', text: 'Si ya habías guardado los objetivos del año entrante, se activan solos en enero y los objetivos del año anterior quedan respaldados en el historial para que no se pierdan.' },
+            { label: 'Numeración de pedidos a 1', text: 'La numeración se reinicia automáticamente a 1 para el nuevo año (identificador interno AÑO-1, p. ej. 2027-1), respetando siempre la fecha local del móvil.' },
+            { label: 'Reinicio esperado de Alertas y Mapa', text: 'Es normal que en enero Alertas empiece vacía y en el Mapa los clientes pasen a Sin ped.: ambas vistas muestran solo la actividad (pedidos) del año en curso.' },
+            { label: 'Resumen anual Excel a Drive', text: 'Durante enero (una sola vez, con conexión a internet y si hubo pedidos el año cerrado), sube automáticamente Resumen_AÑO.xlsx a Google Drive. Si lo necesitas otro día, también puedes subirlo manualmente en ≡ → Backups → Años Comerciales → Resumen Anual a Drive.' },
+            { label: 'Informe Completo (manual con aviso en enero)', text: 'El Informe Completo del Dashboard (estratégico y multi-mes) no se descarga solo, pero en enero aparece el aviso Cierre anual AÑO disponible si hubo pedidos el año anterior: pulsa Abrir informe para precargar el rango 1 ene – 31 dic y descargarlo en un toque (incluye opción Ocultar y se quita solo al descargarlo). También puedes sacarlo manualmente cuando quieras y admite rangos que cruzan de un año a otro.' },
+            { label: 'Auto-Backup diario', text: 'La copia automática en Google Drive sigue funcionando igual todo el año: de lunes a viernes a partir de las 20:30 h (una sola copia automática al día, sin distinguir festivos).' }
+        ],
+        tip: 'Si en enero abriste la app sin cobertura, el Resumen Anual a Drive se intentará subir automáticamente en cuanto tu móvil recupere conexión.'
+    },
+    {
         id: 'manual-sec-backups',
-        num: '10 · Seguridad y PWA',
+        num: '12 · Seguridad y PWA',
         shortTitle: 'Backups',
         title: 'Backups, Preferencias y Uso Offline',
         icon: 'cloud_done',
         tone: 'slate',
         intro: 'En ≡ → Backups proteges toda tu información en la nube y adaptas la app a tu forma habitual de trabajar.',
         items: [
-            { label: 'Copia en Google Drive', text: 'Programación automática de lunes a viernes a las 20:30 h, subida manual con Guardar Ahora y botón Ver Historial para restaurar copias anteriores.' },
-            { label: 'Excel (.XLSX)', text: 'Descarga copia local en Excel, importa hojas de Excel o sube una copia Excel directamente a tu Google Drive.' },
-            { label: 'WhatsApp y Correo', text: 'Elige tu app preferida (WhatsApp Business, Personal o Preguntar; Gmail, Outlook o Predeterminada) y guarda tu correo de trabajo.' },
-            { label: 'Servidor Drive y Años Comerciales', text: 'Comprueba el enlace con Probar enlace y añade nuevos años comerciales cuando empiece un nuevo ejercicio.' }
+            { label: 'Copia en la Nube (Google Drive)', text: 'Auto-Backup de lunes a viernes desde las 20:30 h (una copia al día, sin distinguir festivos), subida manual con Guardar Ahora y botón Ver Historial para restaurar o eliminar copias anteriores.' },
+            { label: 'Copia en Excel (.XLSX)', text: 'Descarga copia local en Excel, importa un archivo Excel o pulsa Subir copia Excel a Google Drive. Incluye también Posibles Clientes e historial de visitas.' },
+            { label: 'Clientes (Excel y Drive)', text: 'Usa Bajar Drive, Subir Drive o Importar Excel de Clientes. Muestra un indicador si tienes cambios de clientes pendientes de subir.' },
+            { label: 'WhatsApp y Correo', text: 'Elige tu app preferida (WhatsApp Business, Personal o Preguntar; Predeterminada, Gmail, Outlook o Preguntar) y guarda tu correo de trabajo opcional.' },
+            { label: 'Servidor Google Drive y Token', text: 'Configura la URL de Apps Script, añade una Clave secreta (Token opcional) si usas API_SECRET en tu script y comprueba el acceso con Probar enlace.' },
+            { label: 'Años Comerciales', text: 'Consulta los ejercicios activos, añade años nuevos con Añadir y genera cuando quieras el archivo Resumen Anual a Drive.' },
+            { label: 'Modo Offline / PWA y actualización', text: 'Instala la app en la pantalla de inicio para usarla a pantalla completa y sin cobertura. Cuando haya mejoras publicadas verás el aviso Nueva versión disponible con el botón Actualizar.' }
         ],
-        tip: 'Añade la app a la pantalla de inicio desde el navegador del móvil (instalar PWA): funcionará a pantalla completa, más rápida y lista para consultar o anotar pedidos sin cobertura.'
+        tip: 'Pulsa Actualizar cuando veas el aviso de nueva versión para cargar siempre las últimas mejoras sin perder tus datos guardados en el móvil.'
     }
 ];
 
@@ -669,19 +869,36 @@ function openInfoModal() {
 
     modal.innerHTML = manualContent;
     modal.classList.add('open');
+    syncModalBodyScroll();
 }
 
 function closeInfoModal() {
     const modal = document.getElementById('infoModal');
     if (modal) {
         modal.classList.remove('open');
-        document.body.style.overflow = '';
+        syncModalBodyScroll();
     }
 }
 
 window.openInfoModal = openInfoModal;
 window.closeInfoModal = closeInfoModal;
 window.scrollToManualSection = scrollToManualSection;
+
+if (typeof document !== 'undefined' && !window._commonEscListenerAttached) {
+    window._commonEscListenerAttached = true;
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        const infoModal = document.getElementById('infoModal');
+        if (infoModal && infoModal.classList.contains('open')) {
+            closeInfoModal();
+            return;
+        }
+        const navOverlay = document.getElementById('navMenuOverlay') || document.getElementById('navMenu');
+        if (navOverlay && navOverlay.classList.contains('open')) {
+            closeNavMenu();
+        }
+    });
+}
 
 // --- 🎙️ DICTADO POR VOZ A TEXTO (ES-ES) ---
 window._activeSpeechRecognition = null;
@@ -702,13 +919,7 @@ window.toggleVoiceDictation = function(targetId, btnEl, onCompleteCallback = nul
     // Si ya estaba escuchando, detener limpiamente sin contaminar una posible nueva sesión
     if (window._activeSpeechRecognition) {
         const wasSameBtn = window._activeSpeechBtn === btnEl;
-        const prevRestore = window._activeSpeechRestoreBtn;
-        window._activeSpeechSessionId++;
-        try { window._activeSpeechRecognition.stop(); } catch (e) {}
-        if (typeof prevRestore === 'function') prevRestore();
-        window._activeSpeechRecognition = null;
-        window._activeSpeechBtn = null;
-        window._activeSpeechRestoreBtn = null;
+        stopVoiceDictationIfActive();
         if (wasSameBtn) return;
     }
 
@@ -843,16 +1054,23 @@ function _calcRadarDistanceKm(lat1, lng1, lat2, lng2) {
 
 window._radarFilterMode = window._radarFilterMode || 'all'; // 'all' | 'clients' | 'prospects'
 window._radarLastRenderer = null;
+window._radarRequestToken = window._radarRequestToken || 0;
 
 window.setNearbyRadarFilter = function(mode) {
     if (!['all', 'clients', 'prospects'].includes(mode)) mode = 'all';
     window._radarFilterMode = mode;
-    if (typeof window._radarLastRenderer === 'function' && window.lastUserCoords && window.lastUserCoords.lat && window.lastUserCoords.lng) {
-        window._radarLastRenderer(window.lastUserCoords.lat, window.lastUserCoords.lng, false);
+    if (typeof window._radarLastRenderer === 'function' && window.lastUserCoords) {
+        const coords = parseValidCoords(window.lastUserCoords.lat, window.lastUserCoords.lng);
+        if (coords) {
+            window._radarLastRenderer(coords.lat, coords.lng, Boolean(window._radarLastIsCached));
+        }
     }
 };
 
 window.openNearbyRadarModal = async function() {
+    const requestToken = ++window._radarRequestToken;
+    window._radarLastIsCached = false;
+
     let modal = document.getElementById('nearbyRadarModal');
     if (!modal) {
         modal = document.createElement('div');
@@ -860,6 +1078,11 @@ window.openNearbyRadarModal = async function() {
         modal.className = 'modal-overlay';
         document.body.appendChild(modal);
     }
+    modal.onclick = (e) => {
+        if (e.target && e.target.id === 'nearbyRadarModal') {
+            closeNearbyRadarModal();
+        }
+    };
     modal.style.zIndex = '2600';
 
     const isDark = document.body.classList.contains('dark-mode');
@@ -902,6 +1125,7 @@ window.openNearbyRadarModal = async function() {
         </div>
     `;
     modal.classList.add('open');
+    syncModalBodyScroll();
 
     const renderFilterBar = (counts) => {
         const bar = document.getElementById('nearbyRadarFilterBar');
@@ -921,8 +1145,15 @@ window.openNearbyRadarModal = async function() {
         }).join('');
     };
 
-    const renderRadarResults = async (userLat, userLng, isCached = false) => {
+    const renderRadarResults = async (userLat, userLng, isCached = false, cachedFailed = false) => {
+        if (requestToken !== window._radarRequestToken) return;
+        const validUserCoords = parseValidCoords(userLat, userLng);
+        if (!validUserCoords) return;
+        userLat = validUserCoords.lat;
+        userLng = validUserCoords.lng;
+
         window.lastUserCoords = { lat: userLat, lng: userLng };
+        window._radarLastIsCached = Boolean(isCached);
         const subtitle = document.getElementById('radarSubtitleStatus');
         const mode = window._radarFilterMode || 'all';
 
@@ -931,6 +1162,8 @@ window.openNearbyRadarModal = async function() {
         const rawProspects = (typeof dataManager.getProspects === 'function')
             ? await dataManager.getProspects()
             : [];
+        if (requestToken !== window._radarRequestToken) return;
+
         const prospects = Array.isArray(rawProspects)
             ? rawProspects.filter(p => p && p.status !== 'descartado')
             : [];
@@ -942,9 +1175,47 @@ window.openNearbyRadarModal = async function() {
             descartado: 'Descartado'
         };
 
+        const normRadarKey = (val) => (typeof normalizeTextKey === 'function')
+            ? normalizeTextKey(val || '')
+            : String(val || '').trim().toLowerCase();
+
+        // Indexar pedidos por cliente en O(n + m) respetando la semántica exacta de isOrderForClient
+        const ordersByCode = new Map();
+        const ordersByNameNoCode = new Map();
+        const ordersByNameAll = new Map();
+        for (const o of orders) {
+            if (!o) continue;
+            const oCode = o.clientCode !== undefined && o.clientCode !== null ? String(o.clientCode).trim() : '';
+            const oName = normRadarKey(o.shop || o['Cliente'] || '');
+            if (oCode) {
+                if (!ordersByCode.has(oCode)) ordersByCode.set(oCode, []);
+                ordersByCode.get(oCode).push(o);
+            } else if (oName) {
+                if (!ordersByNameNoCode.has(oName)) ordersByNameNoCode.set(oName, []);
+                ordersByNameNoCode.get(oName).push(o);
+            }
+            if (oName) {
+                if (!ordersByNameAll.has(oName)) ordersByNameAll.set(oName, []);
+                ordersByNameAll.get(oName).push(o);
+            }
+        }
+
+        const getOrdersForClientIndexed = (c) => {
+            if (!c) return [];
+            const cCode = c.code !== undefined && c.code !== null ? String(c.code).trim() : '';
+            const cName = normRadarKey(c.name || '');
+            if (cCode) {
+                const byCode = ordersByCode.get(cCode) || [];
+                const byName = cName ? (ordersByNameNoCode.get(cName) || []) : [];
+                if (byCode.length && byName.length) return byCode.concat(byName);
+                return byCode.length ? byCode : byName;
+            }
+            return cName ? (ordersByNameAll.get(cName) || []) : [];
+        };
+
         const buildClientRadarItem = (c, lat, lng, distKm) => {
-            const cOrders = orders
-                .filter(o => dataManager.isOrderForClient(o, c))
+            const cOrders = getOrdersForClientIndexed(c)
+                .slice()
                 .sort((a, b) => new Date(b.dateISO || b.date) - new Date(a.dateISO || a.date));
 
             let lastOrderDays = null;
@@ -968,9 +1239,7 @@ window.openNearbyRadarModal = async function() {
                 }
             }
 
-            const locNorm = (typeof normalizeTextKey === 'function')
-                ? normalizeTextKey(c.location || '')
-                : String(c.location || '').trim().toLowerCase();
+            const locNorm = normRadarKey(c.location || '');
 
             return {
                 isProspect: false,
@@ -987,9 +1256,7 @@ window.openNearbyRadarModal = async function() {
         };
 
         const buildProspectRadarItem = (p, lat, lng, distKm) => {
-            const locNorm = (typeof normalizeTextKey === 'function')
-                ? normalizeTextKey(p.location || '')
-                : String(p.location || '').trim().toLowerCase();
+            const locNorm = normRadarKey(p.location || '');
             return {
                 isProspect: true,
                 prospect: p,
@@ -1002,25 +1269,23 @@ window.openNearbyRadarModal = async function() {
 
         const clientsWithDist = [];
         clients.forEach(c => {
-            if (!c || !c.lat || !c.lng) return;
-            const lat = parseFloat(String(c.lat).replace(',', '.'));
-            const lng = parseFloat(String(c.lng).replace(',', '.'));
-            if (isNaN(lat) || isNaN(lng)) return;
+            if (!c) return;
+            const coords = parseValidCoords(c.lat, c.lng);
+            if (!coords) return;
 
-            const distKm = _calcRadarDistanceKm(userLat, userLng, lat, lng);
-            clientsWithDist.push(buildClientRadarItem(c, lat, lng, distKm));
+            const distKm = _calcRadarDistanceKm(userLat, userLng, coords.lat, coords.lng);
+            clientsWithDist.push(buildClientRadarItem(c, coords.lat, coords.lng, distKm));
         });
         clientsWithDist.sort((a, b) => a.distKm - b.distKm);
 
         const prospectsWithDist = [];
         prospects.forEach(p => {
-            if (!p || !p.lat || !p.lng) return;
-            const lat = parseFloat(String(p.lat).replace(',', '.'));
-            const lng = parseFloat(String(p.lng).replace(',', '.'));
-            if (isNaN(lat) || isNaN(lng)) return;
+            if (!p) return;
+            const coords = parseValidCoords(p.lat, p.lng);
+            if (!coords) return;
 
-            const distKm = _calcRadarDistanceKm(userLat, userLng, lat, lng);
-            prospectsWithDist.push(buildProspectRadarItem(p, lat, lng, distKm));
+            const distKm = _calcRadarDistanceKm(userLat, userLng, coords.lat, coords.lng);
+            prospectsWithDist.push(buildProspectRadarItem(p, coords.lat, coords.lng, distKm));
         });
         prospectsWithDist.sort((a, b) => a.distKm - b.distKm);
 
@@ -1106,19 +1371,20 @@ window.openNearbyRadarModal = async function() {
 
         if (subtitle) {
             const numTowns = nearbyLocations.size;
+            const cacheLabel = cachedFailed ? 'última ubicación guardada' : 'ubicación en caché · afinando GPS...';
             if (mode === 'prospects') {
                 subtitle.textContent = isCached
-                    ? `${finalResults.length} posibles cercanos (afinando GPS...)`
+                    ? `${finalResults.length} posibles cercanos (${cacheLabel})`
                     : `${finalResults.length} ${finalResults.length === 1 ? 'posible cliente cercano' : 'posibles clientes cercanos'} con GPS`;
             } else if (mode === 'clients') {
                 subtitle.textContent = isCached
-                    ? `${finalResults.length} clientes cercanos (afinando GPS...)`
+                    ? `${finalResults.length} clientes cercanos (${cacheLabel})`
                     : `${finalResults.length} clientes en ${numTowns || 1} ${numTowns === 1 ? 'población cercana' : 'poblaciones cercanas'}`;
             } else {
                 const pCount = nearbyProspectsForAll.length;
                 const pSuffix = pCount > 0 ? ` · ${pCount} ${pCount === 1 ? 'posible' : 'posibles'}` : '';
                 subtitle.textContent = isCached
-                    ? `${finalResults.length} resultados cercanos (afinando GPS...)`
+                    ? `${finalResults.length} resultados cercanos (${cacheLabel})`
                     : `${nearbyClients.length} clientes${pSuffix} cerca de ti`;
             }
         }
@@ -1126,15 +1392,24 @@ window.openNearbyRadarModal = async function() {
         const bodyEl = document.getElementById('nearbyRadarBody');
         if (!bodyEl) return;
 
+        const cachedBannerHtml = isCached ? `
+            <div style="display: flex; align-items: center; gap: 8px; padding: 9px 12px; margin-bottom: 10px; border-radius: 12px; background: ${isDark ? 'rgba(245, 158, 11, 0.14)' : '#fffbeb'}; border: 1px solid ${isDark ? 'rgba(245, 158, 11, 0.35)' : '#fde68a'}; color: ${isDark ? '#fcd34d' : '#92400e'}; font-size: 11.5px; font-weight: 700; line-height: 1.35;">
+                <span class="material-icons-round" style="font-size: 17px; flex-shrink: 0;">gps_not_fixed</span>
+                <span>${cachedFailed
+                    ? 'No se pudo actualizar el GPS. Mostrando resultados con tu última ubicación guardada.'
+                    : 'Mostrando resultados con tu última ubicación guardada mientras se actualiza el GPS.'}</span>
+            </div>
+        ` : '';
+
         if (finalResults.length === 0) {
             const emptyMsg = mode === 'prospects'
                 ? 'No hay posibles clientes con coordenadas GPS registradas.'
                 : 'No hay clientes con coordenadas GPS registradas.';
-            bodyEl.innerHTML = `<div style="text-align: center; padding: 3rem 1rem; color: ${mutedCol}; font-weight: 700;">${emptyMsg}</div>`;
+            bodyEl.innerHTML = cachedBannerHtml + `<div style="text-align: center; padding: 3rem 1rem; color: ${mutedCol}; font-weight: 700;">${emptyMsg}</div>`;
             return;
         }
 
-        bodyEl.innerHTML = `<div style="display: flex; flex-direction: column; gap: 10px;">` + finalResults.map((item, idx) => {
+        bodyEl.innerHTML = cachedBannerHtml + `<div style="display: flex; flex-direction: column; gap: 10px;">` + finalResults.map((item, idx) => {
             if (item.isProspect) {
                 const p = item.prospect;
                 const pidStr = String(p.id || '');
@@ -1144,12 +1419,9 @@ window.openNearbyRadarModal = async function() {
                     : `${item.distKm.toFixed(1).replace('.', ',')} km`;
                 const pStatus = String(p.status || 'nuevo').toLowerCase();
                 const pStatusLabel = prospectStatusLabels[pStatus] || 'Nuevo';
-                const mapsAction = `window.open('https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(item.lat)},${encodeURIComponent(item.lng)}', '_blank')`;
-                const rawPhone = String(p.phone || '').replace(/[^\d+]/g, '');
-                const cleanRadarPhone = rawPhone.startsWith('+')
-                    ? '+' + rawPhone.slice(1).replace(/\+/g, '')
-                    : rawPhone.replace(/\+/g, '');
-                const hasPhoneDigits = /\d/.test(cleanRadarPhone);
+                const mapsAction = `window.open('https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(item.lat)},${encodeURIComponent(item.lng)}', '_blank', 'noopener,noreferrer')`;
+                const cleanRadarPhone = extractPrimaryPhone(p.phone);
+                const hasPhoneDigits = cleanRadarPhone.length > 0;
 
                 return `
                     <div data-prospect-id="${safePidAttr}"
@@ -1216,13 +1488,10 @@ window.openNearbyRadarModal = async function() {
             const safeCodeJson = JSON.stringify(clientCodeStr);
             const mapsQuery = encodeURIComponent(`${c.address || ''} ${c.location || ''}`.trim());
             const mapsAction = hasCoords
-                ? `window.open('https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(item.lat)},${encodeURIComponent(item.lng)}', '_blank')`
-                : `window.open('https://www.google.com/maps/search/?api=1&query=' + ${JSON.stringify(mapsQuery)}, '_blank')`;
-            const rawPhone = String(c.phone || '').replace(/[^\d+]/g, '');
-            const cleanRadarPhone = rawPhone.startsWith('+')
-                ? '+' + rawPhone.slice(1).replace(/\+/g, '')
-                : rawPhone.replace(/\+/g, '');
-            const hasPhoneDigits = /\d/.test(cleanRadarPhone);
+                ? `window.open('https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(item.lat)},${encodeURIComponent(item.lng)}', '_blank', 'noopener,noreferrer')`
+                : `window.open('https://www.google.com/maps/search/?api=1&query=' + ${JSON.stringify(mapsQuery)}, '_blank', 'noopener,noreferrer')`;
+            const cleanRadarPhone = extractPrimaryPhone(c.phone);
+            const hasPhoneDigits = cleanRadarPhone.length > 0;
 
             return `
                 <div style="background: ${cardBg}; border: 1px solid ${borderCol}; border-radius: 18px; padding: 12px 14px; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);">
@@ -1268,25 +1537,41 @@ window.openNearbyRadarModal = async function() {
 
     window._radarLastRenderer = renderRadarResults;
 
-    if (window.lastUserCoords && window.lastUserCoords.lat && window.lastUserCoords.lng) {
-        await renderRadarResults(window.lastUserCoords.lat, window.lastUserCoords.lng, true);
+    const cachedCoords = window.lastUserCoords
+        ? parseValidCoords(window.lastUserCoords.lat, window.lastUserCoords.lng)
+        : null;
+    if (cachedCoords) {
+        await renderRadarResults(cachedCoords.lat, cachedCoords.lng, true, false);
+        if (requestToken !== window._radarRequestToken) return;
     }
 
     if (!navigator.geolocation) {
-        if (!window.lastUserCoords) {
+        if (!cachedCoords) {
             const bodyEl = document.getElementById('nearbyRadarBody');
             if (bodyEl) bodyEl.innerHTML = `<div style="text-align: center; padding: 2.5rem 1rem; color: #ef4444; font-weight: 700;">El GPS no está disponible en este dispositivo.</div>`;
+        } else {
+            await renderRadarResults(cachedCoords.lat, cachedCoords.lng, true, true);
         }
         return;
     }
 
     navigator.geolocation.getCurrentPosition(
-        (pos) => renderRadarResults(pos.coords.latitude, pos.coords.longitude, false),
+        (pos) => {
+            if (requestToken !== window._radarRequestToken) return;
+            renderRadarResults(pos.coords.latitude, pos.coords.longitude, false, false);
+        },
         () => {
+            if (requestToken !== window._radarRequestToken) return;
             navigator.geolocation.getCurrentPosition(
-                (pos) => renderRadarResults(pos.coords.latitude, pos.coords.longitude, false),
-                (err) => {
-                    if (!window.lastUserCoords) {
+                (pos) => {
+                    if (requestToken !== window._radarRequestToken) return;
+                    renderRadarResults(pos.coords.latitude, pos.coords.longitude, false, false);
+                },
+                () => {
+                    if (requestToken !== window._radarRequestToken) return;
+                    if (cachedCoords) {
+                        renderRadarResults(cachedCoords.lat, cachedCoords.lng, true, true);
+                    } else {
                         const bodyEl = document.getElementById('nearbyRadarBody');
                         if (bodyEl) {
                             bodyEl.innerHTML = `
@@ -1307,8 +1592,12 @@ window.openNearbyRadarModal = async function() {
 };
 
 window.closeNearbyRadarModal = function() {
+    window._radarRequestToken = (window._radarRequestToken || 0) + 1;
     const modal = document.getElementById('nearbyRadarModal');
-    if (modal) modal.classList.remove('open');
+    if (modal) {
+        modal.classList.remove('open');
+        syncModalBodyScroll();
+    }
 };
 
 // ============================================================================
@@ -1414,7 +1703,7 @@ window.openAppWhatsApp = function(phone = '', text = '', forcedMode = null) {
         return;
     }
 
-    window.open(fallbackUrl, '_blank');
+    window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
 };
 
 window.openAppEmail = function(email = '', subject = '', body = '', forcedMode = null) {
@@ -1444,21 +1733,11 @@ window.openAppEmail = function(email = '', subject = '', body = '', forcedMode =
 
     if (mode === 'gmail' && !isAndroid) {
         const gmailWeb = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(cleanEmail)}${workEmail ? '&authuser=' + encodeURIComponent(workEmail) : ''}${subject ? '&su=' + encodeURIComponent(subject) : ''}${body ? '&body=' + encodeURIComponent(body) : ''}`;
-        window.open(gmailWeb, '_blank');
+        window.open(gmailWeb, '_blank', 'noopener,noreferrer');
         return;
     }
 
-    const androidEmailPackages = {
-        gmail: 'com.google.android.gm',
-        outlook: 'com.microsoft.office.outlook'
-    };
-
-    if (isAndroid && androidEmailPackages[mode]) {
-        const intentUrl = `intent:${mailtoPath}#Intent;scheme=mailto;package=${androidEmailPackages[mode]};S.browser_fallback_url=${encodeURIComponent(mailtoUrl)};end`;
-        window.location.href = intentUrl;
-        return;
-    }
-
+    // En Android abrir mailto: directamente evita el error de intent:// con S.browser_fallback_url anidando mailto:
     window.location.href = mailtoUrl;
 };
 
@@ -1626,7 +1905,7 @@ window.openCommPrefsModal = function(clientCodeToRefresh = null) {
                     <label style="display: block; font-size: 10.5px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 6px;">
                         Tu Correo de Trabajo (Opcional, para Gmail en Web/PC)
                     </label>
-                    <input type="email" id="modalPrefWorkEmailInput" value="${currentWorkEmail.replace(/"/g, '&quot;')}" placeholder="Ej: tu.correo@empresa.com"
+                    <input type="email" id="modalPrefWorkEmailInput" value="${escapeHtml(currentWorkEmail)}" placeholder="Ej: tu.correo@empresa.com"
                            style="width: 100%; padding: 11px 14px; border-radius: 12px; border: 1.5px solid #e2e8f0; background: #f8fafc; font-size: 13px; font-weight: 600; color: #0f172a; outline: none;">
                 </div>
 
@@ -1828,9 +2107,7 @@ window.renderCorpActionBtn = function({
         iconHtml = `<span class="material-icons-round">${matIcons[type] || 'touch_app'}</span>`;
     }
 
-    const escAttr = (v) => String(v || '')
-        .replace(/&/g, '&amp;')
-        .replace(/"/g, '&quot;');
+    const escAttr = (v) => escapeHtml(v);
 
     const cls = [
         'app-corp-btn',
@@ -1841,13 +2118,13 @@ window.renderCorpActionBtn = function({
     ].filter(Boolean).join(' ');
 
     const innerHtml = `
-        <span class="app-corp-circle is-${type}">${iconHtml}</span>
-        ${showLabel && finalLabel ? `<span class="app-corp-label">${finalLabel}</span>` : ''}
+        <span class="app-corp-circle is-${escAttr(type)}">${iconHtml}</span>
+        ${showLabel && finalLabel ? `<span class="app-corp-label">${escapeHtml(finalLabel)}</span>` : ''}
     `;
 
     if (href && !disabled) {
         const stopAttr = stopPropagation ? ' onclick="event.stopPropagation()"' : '';
-        return `<a href="${escAttr(href)}" target="_blank" rel="noopener" class="${cls}" title="${escAttr(finalTitle)}"${stopAttr}>${innerHtml}</a>`;
+        return `<a href="${escAttr(href)}" target="_blank" rel="noopener noreferrer" class="${cls}" title="${escAttr(finalTitle)}"${stopAttr}>${innerHtml}</a>`;
     }
 
     const rawClick = String(onclick || '').trim();

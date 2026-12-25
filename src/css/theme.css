@@ -229,3 +229,13 @@ body.dark-mode .app-corp-circle.is-detail {
 body.dark-mode .app-corp-circle.is-detail .material-icons-round {
     color: #f8fafc;
 }
+
+/* Indicador de foco accesible para teclado y navegación asistida */
+:focus-visible {
+    outline: 2.5px solid #0284c7;
+    outline-offset: 2px;
+}
+
+body.dark-mode :focus-visible {
+    outline-color: #38bdf8;
+}

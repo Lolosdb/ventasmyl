@@ -526,7 +526,9 @@
 .dash-quick-label {
     line-height: 1.15;
     text-align: center;
-    white-space: nowrap;
+    white-space: normal;
+    word-break: break-word;
+    font-size: 11px;
 }
 
 .dash-quick-badge {
@@ -693,7 +695,7 @@
 
 .vn-filter-tab {
     flex: 1;
-    min-height: 38px;
+    min-height: 44px;
     padding: 8px 8px;
     border-radius: 10px;
     border: 1px solid #e2e8f0;
@@ -935,7 +937,7 @@
 }
 
 .vn-startup-footer {
-    padding: 10px 14px;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
     background: #ffffff;
     border-top: 1px solid #e2e8f0;
     display: grid;
@@ -1018,8 +1020,8 @@
 }
 
 .vn-edit-clear-date {
-    width: 38px;
-    height: 38px;
+    width: 44px;
+    height: 44px;
     border-radius: 9px;
     border: 1px solid #cbd5e1;
     background: #ffffff;
@@ -1036,7 +1038,7 @@
 }
 
 .vn-edit-btn {
-    height: 40px;
+    height: 44px;
     border-radius: 10px;
     border: 1px solid #cbd5e1;
     font-size: 13px;
@@ -1855,9 +1857,14 @@ body.dark-mode .dash-chart-delta-pill.is-neg {
     color: #fca5a5;
 }
 
+.dash-kpi-sub,
+.dash-chart-swipe-hint {
+    color: #64748b;
+}
+
 body.dark-mode .dash-kpi-sub,
 body.dark-mode .dash-chart-swipe-hint {
-    color: #64748b;
+    color: #94a3b8;
 }
 
 /* --- VISTA PREVIA DEL INFORME BI --- */
@@ -2069,4 +2076,153 @@ body.dark-mode .report-preview-table tbody td {
 
 body.dark-mode .report-preview-table tbody tr:nth-child(even) {
     background: #0f172a;
+}
+
+/* Modo oscuro para Calendario y Modales de Notas de Visita / Recordatorios */
+body.dark-mode .calendar-title {
+    color: #f8fafc;
+}
+
+body.dark-mode .calendar-day-header {
+    color: #94a3b8;
+}
+
+body.dark-mode .calendar-day {
+    color: #e2e8f0;
+}
+
+body.dark-mode .calendar-day.today {
+    background: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.35);
+}
+
+body.dark-mode .day-orders-list {
+    border-top-color: #334155;
+}
+
+body.dark-mode .day-order-item {
+    background: #0f172a;
+    color: #f8fafc;
+}
+
+body.dark-mode .vn-controls-bar,
+body.dark-mode .vn-startup-footer {
+    background: #1e293b;
+    border-color: #334155;
+}
+
+body.dark-mode .vn-filter-tab {
+    background: #0f172a;
+    border-color: #334155;
+    color: #cbd5e1;
+}
+
+body.dark-mode .vn-filter-tab.is-active {
+    background: #0284c7;
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+body.dark-mode .vn-search-box,
+body.dark-mode .vn-edit-box,
+body.dark-mode .vn-edit-textarea,
+body.dark-mode .vn-edit-date,
+body.dark-mode .vn-edit-clear-date,
+body.dark-mode .vn-btn-secondary,
+body.dark-mode .vn-edit-cancel {
+    background: #0f172a;
+    border-color: #334155;
+    color: #f8fafc;
+}
+
+body.dark-mode .vn-search-box input {
+    color: #f8fafc;
+}
+
+body.dark-mode .vn-list-body {
+    background: #0f172a;
+}
+
+body.dark-mode .vn-note-card {
+    background: #1e293b;
+    border-color: #334155;
+}
+
+body.dark-mode .vn-note-card.is-done {
+    background: #162033;
+}
+
+body.dark-mode .vn-store-link {
+    color: #38bdf8;
+}
+
+body.dark-mode .vn-note-text {
+    color: #f1f5f9;
+}
+
+body.dark-mode .vn-note-date,
+body.dark-mode .vn-note-meta-line,
+body.dark-mode .vn-empty-state,
+body.dark-mode .vn-edit-date-row label {
+    color: #94a3b8;
+}
+
+body.dark-mode .vn-note-actions {
+    border-top-color: #334155;
+}
+
+body.dark-mode .vn-act-btn {
+    background: #0f172a;
+    border-color: #334155;
+    color: #cbd5e1;
+}
+
+body.dark-mode .vn-act-done {
+    background: rgba(22, 163, 74, 0.18);
+    border-color: rgba(74, 222, 128, 0.35);
+    color: #86efac;
+}
+
+body.dark-mode .vn-act-snooze,
+body.dark-mode .vn-act-edit {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: rgba(56, 189, 248, 0.35);
+    color: #7dd3fc;
+}
+
+body.dark-mode .vn-act-del {
+    background: rgba(239, 68, 68, 0.18);
+    border-color: rgba(248, 113, 113, 0.38);
+    color: #fca5a5;
+}
+
+body.dark-mode .vn-alert-overdue {
+    background: rgba(239, 68, 68, 0.22);
+    color: #fca5a5;
+}
+
+body.dark-mode .vn-alert-today {
+    background: rgba(245, 158, 11, 0.22);
+    color: #fcd34d;
+}
+
+body.dark-mode .vn-alert-future {
+    background: rgba(56, 189, 248, 0.2);
+    color: #7dd3fc;
+}
+
+body.dark-mode .vn-alert-done {
+    background: rgba(22, 163, 74, 0.2);
+    color: #86efac;
+}
+
+@media (max-width: 360px) {
+    .dash-top-controls-row {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+    .dash-quick-label {
+        font-size: 10.5px;
+    }
 }

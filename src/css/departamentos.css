@@ -594,7 +594,15 @@
 .dept-form-footer {
     display: flex;
     gap: 10px;
-    padding-top: 4px;
+    padding: 8px 0 calc(8px + env(safe-area-inset-bottom, 0px));
+    margin-top: auto;
+    position: sticky;
+    bottom: -14px;
+    background: #f8fafc;
+}
+
+body.dark-mode .dept-form-footer {
+    background: #0f172a;
 }
 
 .dept-btn-cancel {

@@ -404,8 +404,8 @@
 }
 
 .pros-status-pill {
-    min-height: 36px;
-    padding: 0 11px;
+    min-height: 44px;
+    padding: 0 12px;
     border-radius: 999px;
     border: 1px solid #cbd5e1;
     background: #ffffff;
@@ -680,7 +680,7 @@
 }
 
 .pros-quick-status-btn {
-    min-height: 38px;
+    min-height: 44px;
     padding: 0 4px;
     border-radius: 10px;
     border: 1.5px solid #e2e8f0;
@@ -830,7 +830,7 @@
     border: none;
     background: transparent;
     font-family: inherit;
-    font-size: 15px;
+    font-size: 16px;
     color: #0f172a;
     resize: none;
     outline: none;
@@ -885,12 +885,12 @@
 }
 
 .pros-note-del-btn {
-    width: 34px;
-    height: 34px;
-    border-radius: 9px;
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
     border: 1px solid transparent;
     background: transparent;
-    color: #94a3b8;
+    color: #64748b;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1029,7 +1029,7 @@
 .pros-toast {
     position: fixed;
     left: 50%;
-    bottom: 84px;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
     transform: translateX(-50%);
     z-index: 3500;
     background: #0f172a;
@@ -1063,31 +1063,35 @@
         gap: 7px;
     }
     .pros-region-row {
-        gap: 4px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 5px;
     }
     .pros-region-pill {
-        padding: 0 4px;
-        font-size: 10.5px;
-        gap: 2.5px;
-        letter-spacing: -0.3px;
-    }
-    .pros-region-count {
-        font-size: 9.5px;
-        padding: 1px 4px;
-    }
-    .pros-chip-picker {
+        padding: 0 6px;
+        font-size: 11px;
         gap: 4px;
     }
-    .pros-picker-btn {
+    .pros-region-count {
         font-size: 10.5px;
-        padding: 0 2px;
+        padding: 1px 5px;
+    }
+    .pros-chip-picker {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 5px;
+    }
+    .pros-picker-btn {
+        font-size: 11.5px;
+        padding: 0 4px;
+    }
+    #newProspectForm [style*="grid-template-columns: 1fr 1fr"] {
+        grid-template-columns: 1fr !important;
     }
 }
 
 @media (max-width: 345px) {
     .pros-region-pill {
-        font-size: 9.5px;
-        gap: 2px;
+        font-size: 10.5px;
+        gap: 3px;
     }
 }
 

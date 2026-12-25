@@ -3,19 +3,25 @@ class LocalDB {
         this.dbName = dbName;
         this.version = version;
         this.db = null;
+        this._initPromise = null;
     }
 
     async init() {
-        return new Promise((resolve, reject) => {
+        if (this.db) return this.db;
+        if (this._initPromise) return this._initPromise;
+
+        this._initPromise = new Promise((resolve, reject) => {
             const request = indexedDB.open(this.dbName, this.version);
 
             request.onerror = (event) => {
                 console.error('Error opening DB', event);
+                this._initPromise = null;
                 reject(request.error || new Error('Error opening DB'));
             };
 
             request.onblocked = (event) => {
                 console.warn('DB open/upgrade blocked by another connection', event);
+                this._initPromise = null;
                 reject(new Error('La base de datos está bloqueada por otra pestaña abierta. Cierra otras instancias e inténtalo de nuevo.'));
             };
 
@@ -27,10 +33,13 @@ class LocalDB {
                         this.db.close();
                         this.db = null;
                     }
+                    this._initPromise = null;
                 };
                 this.db.onclose = () => {
                     this.db = null;
+                    this._initPromise = null;
                 };
+                this._initPromise = null;
                 console.log('DB Opened successfully');
                 resolve(this.db);
             };
@@ -70,46 +79,58 @@ class LocalDB {
                 }
             };
         });
+
+        return this._initPromise;
     }
 
-    _ensureDb(reject) {
+    async _ensureDbReady() {
         if (!this.db) {
-            const err = new Error('La base de datos local no está inicializada.');
-            if (typeof reject === 'function') reject(err);
-            return false;
+            await this.init();
         }
-        return true;
+        if (!this.db) {
+            throw new Error('La base de datos local no está inicializada.');
+        }
+        return this.db;
     }
 
     // Generic Add/Put
     async put(storeName, data, key = null) {
+        const db = await this._ensureDbReady();
         return new Promise((resolve, reject) => {
-            if (!this._ensureDb(reject)) return;
-            const transaction = this.db.transaction([storeName], 'readwrite');
+            const transaction = db.transaction([storeName], 'readwrite');
             const store = transaction.objectStore(storeName);
-            const request = key ? store.put(data, key) : store.put(data);
+            const hasKey = key !== undefined && key !== null;
+            const request = hasKey ? store.put(data, key) : store.put(data);
+            let resultValue = undefined;
 
-            request.onsuccess = () => resolve(request.result);
+            request.onsuccess = () => {
+                resultValue = request.result;
+            };
             request.onerror = () => reject(request.error);
+            transaction.oncomplete = () => resolve(resultValue);
+            transaction.onerror = (e) => reject(transaction.error || e.target?.error || new Error('Error en transacción'));
             transaction.onabort = () => reject(transaction.error || new Error('Transacción abortada'));
         });
     }
 
     /**
      * Generic Delete.
-     * En 'orders' (autoIncrement), las claves antiguas pueden ser numéricas mientras
-     * los callers pasan String(id); si la clave exacta no existe y representa dígitos,
-     * se intenta el borrado con la clave numérica (y viceversa) dentro de la misma transacción.
+     * Solo en 'orders' (autoIncrement antiguo) se intenta equivalencia string/number.
      */
     async delete(storeName, key) {
+        const db = await this._ensureDbReady();
         return new Promise((resolve, reject) => {
-            if (!this._ensureDb(reject)) return;
-            const transaction = this.db.transaction([storeName], 'readwrite');
+            const transaction = db.transaction([storeName], 'readwrite');
             const store = transaction.objectStore(storeName);
 
             transaction.oncomplete = () => resolve();
             transaction.onerror = (e) => reject(transaction.error || e.target?.error || e);
             transaction.onabort = () => reject(transaction.error || new Error('Transacción abortada'));
+
+            if (storeName !== 'orders') {
+                store.delete(key);
+                return;
+            }
 
             const checkReq = store.getKey(key);
             checkReq.onsuccess = () => {
@@ -129,9 +150,9 @@ class LocalDB {
 
     // Generic Get
     async get(storeName, key) {
+        const db = await this._ensureDbReady();
         return new Promise((resolve, reject) => {
-            if (!this._ensureDb(reject)) return;
-            const transaction = this.db.transaction([storeName], 'readonly');
+            const transaction = db.transaction([storeName], 'readonly');
             const store = transaction.objectStore(storeName);
             const request = store.get(key);
 
@@ -143,9 +164,9 @@ class LocalDB {
 
     // Generic GetAll
     async getAll(storeName) {
+        const db = await this._ensureDbReady();
         return new Promise((resolve, reject) => {
-            if (!this._ensureDb(reject)) return;
-            const transaction = this.db.transaction([storeName], 'readonly');
+            const transaction = db.transaction([storeName], 'readonly');
             const store = transaction.objectStore(storeName);
             const request = store.getAll();
 
@@ -157,14 +178,11 @@ class LocalDB {
 
     // Bulk Add (for Excel import)
     async bulkPut(storeName, dataArray) {
+        const items = Array.isArray(dataArray) ? dataArray : [];
+        if (items.length === 0) return;
+        const db = await this._ensureDbReady();
         return new Promise((resolve, reject) => {
-            if (!this._ensureDb(reject)) return;
-            const items = Array.isArray(dataArray) ? dataArray : [];
-            if (items.length === 0) {
-                resolve();
-                return;
-            }
-            const transaction = this.db.transaction([storeName], 'readwrite');
+            const transaction = db.transaction([storeName], 'readwrite');
             const store = transaction.objectStore(storeName);
 
             transaction.oncomplete = () => resolve();
@@ -179,10 +197,10 @@ class LocalDB {
 
     // Atomic Replace Store (clear + put all items in a single readwrite transaction)
     async replaceStore(storeName, items) {
+        const list = Array.isArray(items) ? items : [];
+        const db = await this._ensureDbReady();
         return new Promise((resolve, reject) => {
-            if (!this._ensureDb(reject)) return;
-            const list = Array.isArray(items) ? items : [];
-            const transaction = this.db.transaction([storeName], 'readwrite');
+            const transaction = db.transaction([storeName], 'readwrite');
             const store = transaction.objectStore(storeName);
 
             transaction.oncomplete = () => resolve(list.length);
@@ -196,16 +214,48 @@ class LocalDB {
         });
     }
 
+    // Atomic Multi-Store Replace/Put in a single readwrite transaction
+    // storePayloads: [{ storeName, items, mode?: 'replace' | 'put' }, ...]
+    async replaceStoresAtomic(storePayloads) {
+        const payloads = Array.isArray(storePayloads)
+            ? storePayloads.filter(p => p && p.storeName)
+            : [];
+        if (payloads.length === 0) return;
+
+        const storeNames = Array.from(new Set(payloads.map(p => p.storeName)));
+        const db = await this._ensureDbReady();
+
+        return new Promise((resolve, reject) => {
+            const transaction = db.transaction(storeNames, 'readwrite');
+
+            transaction.oncomplete = () => resolve();
+            transaction.onerror = (e) => reject(transaction.error || e.target?.error || new Error('Error en transacción multi-store'));
+            transaction.onabort = (e) => reject(transaction.error || e.target?.error || new Error('Transacción multi-store abortada'));
+
+            payloads.forEach(payload => {
+                const store = transaction.objectStore(payload.storeName);
+                const list = Array.isArray(payload.items) ? payload.items : [];
+                if (payload.mode !== 'put') {
+                    store.clear();
+                }
+                list.forEach(item => {
+                    store.put(item);
+                });
+            });
+        });
+    }
+
     // Clear Store
     async clearStore(storeName) {
+        const db = await this._ensureDbReady();
         return new Promise((resolve, reject) => {
-            if (!this._ensureDb(reject)) return;
-            const transaction = this.db.transaction([storeName], 'readwrite');
+            const transaction = db.transaction([storeName], 'readwrite');
             const store = transaction.objectStore(storeName);
             const request = store.clear();
 
-            request.onsuccess = () => resolve();
             request.onerror = () => reject(request.error);
+            transaction.oncomplete = () => resolve();
+            transaction.onerror = (e) => reject(transaction.error || e.target?.error || new Error('Error en transacción'));
             transaction.onabort = () => reject(transaction.error || new Error('Transacción abortada'));
         });
     }

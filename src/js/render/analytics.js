@@ -15,14 +15,114 @@ function _escapeAnalyticsHtml(str) {
 function _parseAnalyticsNumber(val) {
     if (typeof window.parseIntegerEuro === 'function') {
         const n = window.parseIntegerEuro(val);
-        return Number.isFinite(n) ? n : 0;
+        return Number.isFinite(n) ? Math.round(n) : 0;
     }
     if (typeof val === 'number') return Number.isFinite(val) ? Math.round(val) : 0;
-    let s = String(val ?? '').trim().replace(/[^\d.,-]/g, '');
+    let s = String(val ?? '').trim().replace(/€/g, '').replace(/\s+/g, '').replace(/[^\d.,-]/g, '');
     if (!s) return 0;
-    s = s.replace(/\./g, '').replace(',', '.');
+    const lastComma = s.lastIndexOf(',');
+    const lastDot = s.lastIndexOf('.');
+    if (lastComma !== -1 && lastDot !== -1) {
+        if (lastComma > lastDot) s = s.replace(/\./g, '').replace(',', '.');
+        else s = s.replace(/,/g, '');
+    } else if (lastComma !== -1) {
+        s = s.replace(',', '.');
+    } else if (lastDot !== -1) {
+        const afterDot = s.slice(lastDot + 1);
+        if (/^\d{1,2}$/.test(afterDot)) {
+            s = s.slice(0, lastDot).replace(/\./g, '') + '.' + afterDot;
+        } else {
+            s = s.replace(/\./g, '');
+        }
+    }
     const n = parseFloat(s);
     return Number.isFinite(n) ? Math.round(n) : 0;
+}
+
+function _parseStrictAnalyticsInteger(val) {
+    const rawStr = String(val ?? '').trim();
+    if (!rawStr) return { valid: true, value: 0 };
+    if (typeof window.parseIntegerEuro === 'function') {
+        const n = window.parseIntegerEuro(rawStr);
+        if (!Number.isFinite(n)) return { valid: false, value: null };
+        return { valid: true, value: Math.max(0, Math.round(n)) };
+    }
+    let s = rawStr.replace(/€/g, '').replace(/\s+/g, '');
+    if (!/^[+-]?[\d.,]+$/.test(s)) return { valid: false, value: null };
+    const lastComma = s.lastIndexOf(',');
+    const lastDot = s.lastIndexOf('.');
+    if (lastComma !== -1 && lastDot !== -1) {
+        if (lastComma > lastDot) s = s.replace(/\./g, '').replace(',', '.');
+        else s = s.replace(/,/g, '');
+    } else if (lastComma !== -1) {
+        s = s.replace(',', '.');
+    } else if (lastDot !== -1) {
+        const afterDot = s.slice(lastDot + 1);
+        if (/^\d{1,2}$/.test(afterDot)) {
+            s = s.slice(0, lastDot).replace(/\./g, '') + '.' + afterDot;
+        } else if (/^\d{3}$/.test(afterDot)) {
+            s = s.replace(/\./g, '');
+        } else {
+            return { valid: false, value: null };
+        }
+    }
+    const n = parseFloat(s);
+    if (!Number.isFinite(n)) return { valid: false, value: null };
+    return { valid: true, value: Math.max(0, Math.round(n)) };
+}
+
+function _notifyAnalytics(msg) {
+    if (typeof window.showToast === 'function') {
+        window.showToast(msg);
+    } else {
+        alert(msg);
+    }
+}
+
+async function _getSalesManualOverrides() {
+    try {
+        if (dataManager && dataManager.db && typeof dataManager.db.get === 'function') {
+            const rec = await dataManager.db.get('config', 'sales_manual_overrides');
+            return (rec && rec.data && typeof rec.data === 'object') ? rec.data : {};
+        }
+    } catch (e) {
+        console.warn('No se pudieron leer overrides manuales de ventas:', e);
+    }
+    return {};
+}
+
+async function _setSalesManualOverride(year, monthIdx, active) {
+    try {
+        if (!(dataManager && dataManager.db && typeof dataManager.db.put === 'function')) return;
+        const map = await _getSalesManualOverrides();
+        const yKey = String(year);
+        if (!map[yKey] || typeof map[yKey] !== 'object') map[yKey] = {};
+        if (active) map[yKey][monthIdx] = true;
+        else delete map[yKey][monthIdx];
+        await dataManager.db.put('config', { key: 'sales_manual_overrides', data: map });
+    } catch (e) {
+        console.warn('No se pudo guardar override manual de ventas:', e);
+    }
+}
+
+function _resolveGoalsFromHistory(year, currentYear, goalsHistory, currentGoals) {
+    const yKey = String(year);
+    const snap = goalsHistory && goalsHistory[yKey];
+    if (snap && (Array.isArray(snap.data3) || Array.isArray(snap.data4) || Array.isArray(snap.data5))) {
+        return {
+            data3: Array.isArray(snap.data3) ? snap.data3 : Array(12).fill(0),
+            data4: Array.isArray(snap.data4) ? snap.data4 : Array(12).fill(0),
+            data5: Array.isArray(snap.data5) ? snap.data5 : Array(12).fill(0)
+        };
+    }
+    if (year === currentYear && currentGoals) {
+        return {
+            data3: Array.isArray(currentGoals.data3) ? currentGoals.data3 : Array(12).fill(0),
+            data4: Array.isArray(currentGoals.data4) ? currentGoals.data4 : Array(12).fill(0),
+            data5: Array.isArray(currentGoals.data5) ? currentGoals.data5 : Array(12).fill(0)
+        };
+    }
+    return null;
 }
 
 function formatInputPlainNumber(val) {
@@ -53,11 +153,7 @@ function _parseAnalyticsLocalDate(rawVal) {
 }
 
 // --- TOTALES ---
-async function renderTotales(isBack = false) {
-    if (typeof updateHistoryState === 'function') updateHistoryState('totales', isBack);
-    const app = document.getElementById('app');
-    const headerHtml = getCommonHeaderHtml('Totales');
-    
+async function _computeTotalesSnapshot() {
     const orders = await dataManager.getOrders();
     const clients = await dataManager.getClients();
     const lookup = dataManager.buildClientLookup(clients);
@@ -66,7 +162,7 @@ async function renderTotales(isBack = false) {
     const history = await dataManager.getInvoiceHistory();
     const currentYear = new Date().getFullYear();
     const salesThisYear = history[currentYear] || Array(12).fill(0);
-    const facturacionReal = salesThisYear.reduce((a, b) => a + b, 0);
+    const facturacionReal = salesThisYear.reduce((a, b) => a + (parseFloat(b) || 0), 0);
     
     // Objetivos (del año actual explícito)
     const goals = await dataManager.getDetailedGoals(currentYear);
@@ -131,9 +227,6 @@ async function renderTotales(isBack = false) {
     const averageOrderAmount = totalPedidosCount > 0 ? (totalPedidosAmount / totalPedidosCount) : 0;
     
     // Clientes Nuevos
-    // Clave de deduplicación: si el pedido tiene nombre de tienda placeholder temporal,
-    // usamos el id del pedido para que cada uno cuente por separado.
-    // Para tiendas reales, deduplicamos por su código único (o nombre normalizado si no tiene ficha).
     const PLACEHOLDER_NAMES = ['CLIENTE ERROR LOLO ASTURIAS', 'CLIENTE ERROR', 'ERROR CLIENTE'];
     let newClientsCount = 0;
     const countedNewShops = new Set();
@@ -180,8 +273,6 @@ async function renderTotales(isBack = false) {
             }
         }
     });
-    // Usar el total real de pedidos e importe del año para cada cliente nuevo
-    // (solo el primer pedido lleva la marca "Nuevo Cliente", las repeticiones no).
     newClientsMap.forEach(item => {
         if (item.purchaseKey && clientsWithPurchaseMap.has(item.purchaseKey)) {
             const realTotals = clientsWithPurchaseMap.get(item.purchaseKey);
@@ -193,13 +284,17 @@ async function renderTotales(isBack = false) {
         String(a.name || '').localeCompare(String(b.name || ''), 'es', { sensitivity: 'base' })
     );
 
-    // Por Provincias
+    // Por Provincias (incluye OTRAS / SIN PROV. si existen pedidos fuera de las 4 zonas)
     const PROVINCES = ['ASTURIAS', 'CANTABRIA', 'LEÓN', 'GALICIA'];
+    const OTHER_PROV = 'OTRAS / SIN PROV.';
     const statsProv = {};
     PROVINCES.forEach(p => statsProv[p] = { amount: 0, orders: 0, ordersList: [] });
+    statsProv[OTHER_PROV] = { amount: 0, orders: 0, ordersList: [] };
 
     ordersThisYear.forEach(o => {
         const c = dataManager.resolveClientForOrder(o, lookup);
+        const amt = parseFloat(o.amount !== undefined ? o.amount : o["Importe"]) || 0;
+        let bucket = OTHER_PROV;
         if (c && c.province) {
             const rawProv = normalizeTextKey(c.province).toUpperCase();
             let p = rawProv;
@@ -216,29 +311,71 @@ async function renderTotales(isBack = false) {
             ) {
                 p = 'GALICIA';
             }
-            if (statsProv[p]) {
-                const amt = parseFloat(o.amount !== undefined ? o.amount : o["Importe"]) || 0;
-                statsProv[p].amount += amt;
-                if (amt > 0) {
-                    statsProv[p].orders++;
-                    statsProv[p].ordersList.push({
-                        order: o,
-                        client: c,
-                        amount: amt
-                    });
-                }
+            if (PROVINCES.includes(p)) {
+                bucket = p;
             }
+        }
+        statsProv[bucket].amount += amt;
+        if (amt > 0) {
+            statsProv[bucket].orders++;
+            statsProv[bucket].ordersList.push({
+                order: o,
+                client: c,
+                amount: amt
+            });
         }
     });
 
-    // Guardar snapshot en memoria para abrir desgloses al instante y con cifras idénticas
-    window._totalesDrilldownCache = {
+    const displayProvinces = (statsProv[OTHER_PROV].amount > 0 || statsProv[OTHER_PROV].orders > 0)
+        ? [...PROVINCES, OTHER_PROV]
+        : PROVINCES;
+
+    const cache = {
         year: currentYear,
         provinces: statsProv,
         newClients: newClientsList,
         clientsWithPurchase: clientsWithPurchaseList,
         totalPedidosAmount
     };
+    window._totalesDrilldownCache = cache;
+
+    return {
+        currentYear,
+        facturacionReal,
+        target,
+        label,
+        progress,
+        missing,
+        displayProvinces,
+        statsProv,
+        newClientsCount,
+        clientsWithPurchaseCount,
+        totalPedidosCount,
+        averageOrderAmount,
+        cache
+    };
+}
+
+async function renderTotales(isBack = false) {
+    if (typeof updateHistoryState === 'function') updateHistoryState('totales', isBack);
+    const app = document.getElementById('app');
+    const headerHtml = getCommonHeaderHtml('Totales');
+
+    const snap = await _computeTotalesSnapshot();
+    const {
+        currentYear,
+        facturacionReal,
+        target,
+        label,
+        progress,
+        missing,
+        displayProvinces,
+        statsProv,
+        newClientsCount,
+        clientsWithPurchaseCount,
+        totalPedidosCount,
+        averageOrderAmount
+    } = snap;
 
     let contentHtml = '<main class="totales-main">';
     
@@ -269,16 +406,17 @@ async function renderTotales(isBack = false) {
         </div>
     `;
 
-    // Grid Provincias (Grid 2x2) - Tarjetas interactivas proporcionales con % y barra
-    const provTotalSum = PROVINCES.reduce((s, p) => s + (statsProv[p].amount || 0), 0);
+    // Grid Provincias (Grid 2x2; si hay OTRAS / SIN PROV. se añade tarjeta extra)
+    const provTotalSum = displayProvinces.reduce((s, p) => s + (statsProv[p].amount || 0), 0);
     contentHtml += '<div class="grid grid-cols-2 gap-2 totales-provinces-grid">';
-    PROVINCES.forEach(p => {
-        let colorClass = '';
+    displayProvinces.forEach(p => {
+        let colorClass = 'val-blue';
         let toneClass = 'is-blue';
         if (p === 'ASTURIAS') { colorClass = 'val-blue'; toneClass = 'is-blue'; }
         if (p === 'CANTABRIA') { colorClass = 'val-red'; toneClass = 'is-red'; }
         if (p === 'LEÓN') { colorClass = 'val-purple'; toneClass = 'is-purple'; }
         if (p === 'GALICIA') { colorClass = 'val-cyan'; toneClass = 'is-cyan'; }
+        if (p === 'OTRAS / SIN PROV.') { colorClass = 'val-purple'; toneClass = 'is-purple'; }
 
         const amt = statsProv[p].amount || 0;
         const pctRaw = provTotalSum > 0 ? (amt / provTotalSum) * 100 : 0;
@@ -388,7 +526,7 @@ function _ensureTotalesDetailStylesAndHeader(title, summaryLeft, summaryRight, p
 
 async function _ensureTotalesCache() {
     if (!window._totalesDrilldownCache) {
-        await renderTotales(true);
+        await _computeTotalesSnapshot();
     }
     return window._totalesDrilldownCache;
 }
@@ -623,6 +761,8 @@ async function renderAlertas(isBack = false) {
         const rawDate = o.dateISO || o.date;
         if (!rawDate) return;
         if (getYearFromDate(rawDate) !== currentYear) return;
+        const amt = parseFloat(o.amount) || 0;
+        if (amt <= 0) return;
         const orderDate = _parseAnalyticsLocalDate(rawDate);
         if (!orderDate || orderDate > todayLocal) return;
 
@@ -634,7 +774,7 @@ async function renderAlertas(isBack = false) {
                 dateISO: rawDate,
                 orderDate,
                 orderTime,
-                amount: parseFloat(o.amount) || 0,
+                amount: amt,
                 client: c,
                 fallbackShop: o.shop
             };
@@ -857,6 +997,11 @@ function getMonthlyOrderTotals(allOrders = []) {
 
 function getCommissionTierInfo(value, goals, monthIdx) {
     if (!value || value <= 0 || !goals) return null;
+    const sum3 = (goals.data3 || []).reduce((a, b) => a + (parseFloat(b) || 0), 0);
+    const sum4 = (goals.data4 || []).reduce((a, b) => a + (parseFloat(b) || 0), 0);
+    const sum5 = (goals.data5 || []).reduce((a, b) => a + (parseFloat(b) || 0), 0);
+    if (sum3 <= 0 && sum4 <= 0 && sum5 <= 0) return null;
+
     const g3 = (goals.data3 && parseFloat(goals.data3[monthIdx])) || 0;
     const g4 = (goals.data4 && parseFloat(goals.data4[monthIdx])) || 0;
     const g5 = (goals.data5 && parseFloat(goals.data5[monthIdx])) || 0;
@@ -972,14 +1117,16 @@ async function openAnalyticsEditModal(mode, year, monthIdx) {
     let goals = null;
 
     if (mode === 'sales') {
-        const [history, allOrders] = await Promise.all([
+        const [history, allOrders, overrides] = await Promise.all([
             dataManager.getSalesHistory(),
-            dataManager.getOrders()
+            dataManager.getOrders(),
+            _getSalesManualOverrides()
         ]);
         const calcTotals = getMonthlyOrderTotals(allOrders);
         const hVal = (history[String(year)] && history[String(year)][monthIdx]) || 0;
         calcVal = (calcTotals[year] && calcTotals[year][monthIdx]) || 0;
-        currentVal = Math.max(hVal, calcVal);
+        const hasManualOverride = Boolean(overrides[String(year)] && overrides[String(year)][monthIdx]);
+        currentVal = hasManualOverride ? hVal : Math.max(hVal, calcVal);
     } else {
         const [history, yearGoals] = await Promise.all([
             dataManager.getInvoiceHistory(),
@@ -1089,6 +1236,11 @@ async function saveAnalyticsEditModal() {
     if (!_anaEditState) return;
     const input = document.getElementById('anaModalAmountInput');
     const raw = input ? input.value : '0';
+    const parsed = _parseStrictAnalyticsInteger(raw);
+    if (!parsed.valid) {
+        _notifyAnalytics('Importe no válido: se ha mantenido el valor anterior.');
+        return;
+    }
     const { mode, year, monthIdx, savedScrollLeft } = _anaEditState;
     closeAnalyticsEditModal();
 
@@ -1109,9 +1261,10 @@ function _buildYoYDeltaChip(val, prevVal, allowZeroVal = false) {
 
 // --- VENTAS MENSUALES ---
 async function renderVentas(isBack = false, preserveScrollLeft = null) {
-    const [history, allOrders] = await Promise.all([
+    const [history, allOrders, overrides] = await Promise.all([
         dataManager.getSalesHistory(),
-        dataManager.getOrders()
+        dataManager.getOrders(),
+        _getSalesManualOverrides()
     ]);
 
     const calculatedTotals = getMonthlyOrderTotals(allOrders);
@@ -1119,16 +1272,17 @@ async function renderVentas(isBack = false, preserveScrollLeft = null) {
     const years = getAnalyticsYears(history, orderYears);
     const currentYear = new Date().getFullYear();
 
-    // Precalcular valores y totales por año (siempre reflejando la suma de pedidos cuando sea mayor)
+    // Precalcular valores y totales por año (respetando ajustes manuales explícitos cuando son menores a pedidos)
     const gridValues = {};
     const totalsByYear = {};
     years.forEach(y => {
         gridValues[y] = Array(12).fill(0);
         let yearTotal = 0;
+        const yOverrides = overrides[String(y)] || {};
         for (let mIdx = 0; mIdx < 12; mIdx++) {
             const hVal = (history[String(y)] && history[String(y)][mIdx]) || 0;
             const cVal = (calculatedTotals[y] && calculatedTotals[y][mIdx]) || 0;
-            const val = Math.max(hVal, cVal);
+            const val = yOverrides[mIdx] ? hVal : Math.max(hVal, cVal);
             gridValues[y][mIdx] = val;
             yearTotal += val;
         }
@@ -1173,9 +1327,18 @@ async function renderVentas(isBack = false, preserveScrollLeft = null) {
 }
 
 async function handleSalesUpdate(year, monthIdx, value, preserveScrollLeft = null) {
-    const num = _parseAnalyticsNumber(value);
-    await dataManager.saveSalesHistory(year, monthIdx, Number.isFinite(num) ? num : 0);
-    renderVentas(false, preserveScrollLeft);
+    const parsed = _parseStrictAnalyticsInteger(value);
+    if (!parsed.valid) {
+        _notifyAnalytics('Importe no válido: se ha mantenido el valor anterior.');
+        return;
+    }
+    const num = parsed.value;
+    const allOrders = await dataManager.getOrders();
+    const calcTotals = getMonthlyOrderTotals(allOrders);
+    const calcVal = (calcTotals[year] && calcTotals[year][monthIdx]) || 0;
+    await _setSalesManualOverride(year, monthIdx, num < calcVal);
+    await dataManager.saveSalesHistory(year, monthIdx, num);
+    renderVentas(true, preserveScrollLeft);
 }
 
 // --- MEDIAS MENSUALES ---
@@ -1186,7 +1349,7 @@ async function renderMedias(isBack = false) {
     const currentYear = new Date().getFullYear();
     const validYears = Object.keys(history || {})
         .map(Number)
-        .filter(y => !Number.isNaN(y) && y < currentYear)
+        .filter(y => !Number.isNaN(y) && y < currentYear && Array.isArray(history[y]) && history[y].some(v => (parseFloat(v) || 0) > 0))
         .sort((a, b) => a - b);
 
     const numYears = validYears.length;
@@ -1201,11 +1364,11 @@ async function renderMedias(isBack = false) {
 
     const averages = ANA_MONTHS.map((_, i) => {
         if (numYears === 0) return 0;
-        const sum = validYears.reduce((acc, y) => acc + ((history[y] && history[y][i]) || 0), 0);
-        return Math.floor(sum / numYears);
+        const sum = validYears.reduce((acc, y) => acc + ((history[y] && parseFloat(history[y][i])) || 0), 0);
+        return Math.round(sum / numYears);
     });
 
-    const totalAvg = Math.floor(averages.reduce((a, b) => a + b, 0));
+    const totalAvg = Math.round(averages.reduce((a, b) => a + b, 0));
     const monthlyAvg = Math.round(totalAvg / 12);
     const maxAvg = Math.max(...averages, 0);
     const bestIdx = maxAvg > 0 ? averages.indexOf(maxAvg) : -1;
@@ -1280,8 +1443,12 @@ function getRankingOrderYear(order) {
     }
     const raw = order && (order.dateISO || order.date);
     if (!raw) return null;
-    const d = new Date(raw);
-    return Number.isNaN(d.getTime()) ? null : d.getFullYear();
+    if (typeof getYearFromDate === 'function') {
+        const gy = getYearFromDate(raw);
+        if (gy && !Number.isNaN(gy)) return gy;
+    }
+    const d = _parseAnalyticsLocalDate(raw);
+    return d ? d.getFullYear() : null;
 }
 
 async function openRankingModal(sortBy = 'sales', searchTerm = '', targetYear = null) {
@@ -1603,9 +1770,10 @@ async function renderObjetivos(isBack = false, selectedYear = null) {
     const headerHtml = getCommonHeaderHtml('Objetivos Mensuales');
 
     const currentYear = new Date().getFullYear();
-    const targetYear = selectedYear !== null && selectedYear !== undefined
+    const rawSel = selectedYear !== null && selectedYear !== undefined
         ? parseInt(selectedYear, 10)
-        : (window._objSelectedYear || currentYear);
+        : parseInt(window._objSelectedYear, 10);
+    const targetYear = (Number.isFinite(rawSel) && rawSel >= 2000) ? rawSel : currentYear;
     window._objSelectedYear = targetYear;
 
     const [goals, goalsHistory] = await Promise.all([
@@ -1653,13 +1821,13 @@ async function renderObjetivos(isBack = false, selectedYear = null) {
                     <div class="v7-obj-row">
                         <div class="v7-month-name">${m}</div>
                         <div class="v7-col-val">
-                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-3" value="${anaFormatNoSymbol(goals.data3[i])}" onfocus="this.select()" onchange="handleGoalUpdate(3, ${i}, this.value, ${targetYear}, this)">
+                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-3" value="${formatInputPlainNumber(goals.data3[i])}" data-prev-val="${formatInputPlainNumber(goals.data3[i])}" onfocus="this.select()" onchange="handleGoalUpdate(3, ${i}, this.value, ${targetYear}, this)">
                         </div>
                         <div class="v7-col-val">
-                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-4" value="${anaFormatNoSymbol(goals.data4[i])}" onfocus="this.select()" onchange="handleGoalUpdate(4, ${i}, this.value, ${targetYear}, this)">
+                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-4" value="${formatInputPlainNumber(goals.data4[i])}" data-prev-val="${formatInputPlainNumber(goals.data4[i])}" onfocus="this.select()" onchange="handleGoalUpdate(4, ${i}, this.value, ${targetYear}, this)">
                         </div>
                         <div class="v7-col-val">
-                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-5" value="${anaFormatNoSymbol(goals.data5[i])}" onfocus="this.select()" onchange="handleGoalUpdate(5, ${i}, this.value, ${targetYear}, this)">
+                            <input type="text" inputmode="numeric" data-no-clear="true" class="v7-input v7-val-5" value="${formatInputPlainNumber(goals.data5[i])}" data-prev-val="${formatInputPlainNumber(goals.data5[i])}" onfocus="this.select()" onchange="handleGoalUpdate(5, ${i}, this.value, ${targetYear}, this)">
                         </div>
                     </div>
                 `).join('')}
@@ -1681,22 +1849,49 @@ async function renderObjetivos(isBack = false, selectedYear = null) {
 }
 
 async function handleGoalUpdate(level, monthIdx, value, year = null, inputEl = null) {
-    const parsed = _parseAnalyticsNumber(value);
-    const num = Number.isFinite(parsed) ? parsed : 0;
-    const targetYear = year !== null && year !== undefined ? parseInt(year, 10) : (window._objSelectedYear || new Date().getFullYear());
+    const parsed = _parseStrictAnalyticsInteger(value);
+    if (!parsed.valid) {
+        if (inputEl && inputEl.dataset.prevVal !== undefined) {
+            inputEl.value = inputEl.dataset.prevVal;
+        }
+        _notifyAnalytics('Importe no válido: se ha mantenido el valor anterior.');
+        return;
+    }
+    const num = parsed.value;
+    const rawYear = year !== null && year !== undefined ? parseInt(year, 10) : parseInt(window._objSelectedYear, 10);
+    const targetYear = (Number.isFinite(rawYear) && rawYear >= 2000) ? rawYear : new Date().getFullYear();
 
     if (inputEl) {
-        inputEl.value = anaFormatNoSymbol(num);
+        inputEl.value = formatInputPlainNumber(num);
+        inputEl.dataset.prevVal = inputEl.value;
     }
 
     await dataManager.updateGoal(level, monthIdx, num, targetYear);
+
+    // Aviso no bloqueante si el orden lógico 3% <= 4% <= 5% no se cumple en ese mes
+    const rowEl = inputEl ? inputEl.closest('.v7-obj-row') : null;
+    if (rowEl) {
+        const g3El = rowEl.querySelector('.v7-val-3');
+        const g4El = rowEl.querySelector('.v7-val-4');
+        const g5El = rowEl.querySelector('.v7-val-5');
+        const g3 = g3El ? _parseAnalyticsNumber(g3El.value) : 0;
+        const g4 = g4El ? _parseAnalyticsNumber(g4El.value) : 0;
+        const g5 = g5El ? _parseAnalyticsNumber(g5El.value) : 0;
+        if ((g3 > 0 && g4 > 0 && g3 > g4) || (g4 > 0 && g5 > 0 && g4 > g5)) {
+            if (typeof window.showToast === 'function') {
+                window.showToast('⚠️ Revisa el orden de objetivos (3% ≤ 4% ≤ 5%).');
+            } else {
+                console.warn('Orden de objetivos inusual en mes', monthIdx, { g3, g4, g5 });
+            }
+        }
+    }
 
     const totalEl = document.getElementById(`v7Total${level}`);
     if (totalEl) {
         const inputs = document.querySelectorAll(`.v7-obj-body .v7-val-${level}`);
         let sum = 0;
         inputs.forEach(inp => {
-            sum += _parseAnalyticsNumber(inp.value);
+            sum += Math.max(0, Math.round(_parseAnalyticsNumber(inp.value)));
         });
         totalEl.textContent = anaFormatNoSymbol(sum);
     } else {
@@ -1718,10 +1913,9 @@ async function renderFactura(isBack = false, preserveScrollLeft = null) {
         await dataManager.saveGoalsSnapshot(currentYear, currentGoals);
     }
 
-    const goalResults = await Promise.all(years.map(y => dataManager.getGoalsForYear(y)));
     const goalsPerYear = {};
-    years.forEach((y, idx) => {
-        goalsPerYear[y] = goalResults[idx];
+    years.forEach(y => {
+        goalsPerYear[y] = _resolveGoalsFromHistory(y, currentYear, goalsHistory, currentGoals);
     });
 
     const annualTotals = {};
@@ -1804,9 +1998,13 @@ async function renderFactura(isBack = false, preserveScrollLeft = null) {
 }
 
 async function handleFacturaUpdate(year, monthIdx, value, preserveScrollLeft = null) {
-    const num = _parseAnalyticsNumber(value);
-    await dataManager.saveInvoiceHistory(year, monthIdx, Number.isFinite(num) ? num : 0);
-    renderFactura(false, preserveScrollLeft);
+    const parsed = _parseStrictAnalyticsInteger(value);
+    if (!parsed.valid) {
+        _notifyAnalytics('Importe no válido: se ha mantenido el valor anterior.');
+        return;
+    }
+    await dataManager.saveInvoiceHistory(year, monthIdx, parsed.value);
+    renderFactura(true, preserveScrollLeft);
 }
 
 window.renderObjetivos = renderObjetivos;
@@ -1832,10 +2030,9 @@ async function renderComisiones(isBack = false) {
         await dataManager.saveGoalsSnapshot(currentYear, currentGoals);
     }
 
-    const goalResults = await Promise.all(years.map(y => dataManager.getGoalsForYear(y)));
     const goalsPerYear = {};
-    years.forEach((y, idx) => {
-        goalsPerYear[y] = goalResults[idx];
+    years.forEach(y => {
+        goalsPerYear[y] = _resolveGoalsFromHistory(y, currentYear, goalsHistory, currentGoals);
     });
 
     const annualCommissions = {};
@@ -1950,9 +2147,10 @@ async function renderObjetivosTrimestrales(isBack = false, selectedYear = null) 
     const headerHtml = getCommonHeaderHtml('Objetivos Trimestrales');
 
     const nowYear = new Date().getFullYear();
-    const targetYear = selectedYear !== null && selectedYear !== undefined
+    const rawTrimSel = selectedYear !== null && selectedYear !== undefined
         ? parseInt(selectedYear, 10)
-        : (window._trimSelectedYear || nowYear);
+        : parseInt(window._trimSelectedYear, 10);
+    const targetYear = (Number.isFinite(rawTrimSel) && rawTrimSel >= 2000) ? rawTrimSel : nowYear;
     window._trimSelectedYear = targetYear;
 
     const [quarterly, invoiceHistory, availableYears] = await Promise.all([
@@ -1961,8 +2159,8 @@ async function renderObjetivosTrimestrales(isBack = false, selectedYear = null) 
         dataManager.getQuarterlyGoalYears()
     ]);
 
-    const yearSet = new Set([...(availableYears || []), targetYear]);
-    const trimYears = Array.from(yearSet).sort((a, b) => a - b);
+    const yearSet = new Set([...(availableYears || []), nowYear, nowYear + 1, targetYear]);
+    const trimYears = Array.from(yearSet).filter(y => Number.isFinite(y) && y >= 2000).sort((a, b) => a - b);
 
     const yearInvoices = invoiceHistory[String(targetYear)] || Array(12).fill(0);
     const sumRange = (start) =>
@@ -2134,15 +2332,19 @@ async function saveQuarterlyEditModal() {
     if (!_quarterlyEditState) return;
     const { year, qKey, quarterly } = _quarterlyEditState;
     const input = document.getElementById('quarterlyModalInput');
-    const targetNum = _parseAnalyticsNumber(input ? input.value : '0');
+    const parsed = _parseStrictAnalyticsInteger(input ? input.value : '0');
+    if (!parsed.valid) {
+        _notifyAnalytics('Importe no válido: se ha mantenido el valor anterior.');
+        return;
+    }
 
     const updated = {
-        q1: { target: (quarterly.q1 && parseFloat(quarterly.q1.target)) || 0 },
-        q2: { target: (quarterly.q2 && parseFloat(quarterly.q2.target)) || 0 },
-        q3: { target: (quarterly.q3 && parseFloat(quarterly.q3.target)) || 0 },
-        q4: { target: (quarterly.q4 && parseFloat(quarterly.q4.target)) || 0 }
+        q1: { target: Math.max(0, Math.round((quarterly.q1 && parseFloat(quarterly.q1.target)) || 0)) },
+        q2: { target: Math.max(0, Math.round((quarterly.q2 && parseFloat(quarterly.q2.target)) || 0)) },
+        q3: { target: Math.max(0, Math.round((quarterly.q3 && parseFloat(quarterly.q3.target)) || 0)) },
+        q4: { target: Math.max(0, Math.round((quarterly.q4 && parseFloat(quarterly.q4.target)) || 0)) }
     };
-    updated[qKey] = { target: Number.isFinite(targetNum) ? targetNum : 0 };
+    updated[qKey] = { target: parsed.value };
 
     closeAnalyticsEditModal();
     await dataManager.saveQuarterlyGoals(year, updated);

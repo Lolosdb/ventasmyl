@@ -51,13 +51,60 @@ function getDeptVisualTheme(dept) {
     return { icon: 'business_center', bg: '#f1f5f9', color: '#334155', accent: '#009ee3' };
 }
 
+function _syncDeptBodyScroll() {
+    if (typeof window.syncModalBodyScroll === 'function') {
+        window.syncModalBodyScroll();
+        return;
+    }
+    const hasOpen = Boolean(document.querySelector('.modal-overlay.open, #navMenu.open'));
+    document.body.classList.toggle('no-scroll', hasOpen);
+    if (!hasOpen) document.body.style.overflow = '';
+}
+
+function _extractDeptPrimaryPhone(raw) {
+    if (typeof window.extractPrimaryPhone === 'function') {
+        return window.extractPrimaryPhone(raw);
+    }
+    let s = String(raw ?? '').trim();
+    if (!s) return '';
+    s = s.split(/[\/,;|]|\s+y\s+/i)[0] || '';
+    const hasLeadingPlus = s.trim().startsWith('+');
+    const digits = s.replace(/\D/g, '');
+    if (!digits) return '';
+    return (hasLeadingPlus ? '+' : '') + digits;
+}
+
 function parseDeptFunctionsList(raw) {
     const text = String(raw || '').trim();
     if (!text) return [];
-    return text
-        .split(/\r?\n|\s+-\s+|\s*[|>•]\s*|^\s*-\s+/m)
-        .map(item => item.trim())
-        .filter(item => item.length > 0 && item !== '...' && item !== '…');
+    const result = [];
+    const lines = text.split(/\r?\n|\s*[|>•]\s*/);
+    lines.forEach(line => {
+        const stripped = line.replace(/^\s*-\s+/, '').trim();
+        if (!stripped) return;
+        // Dividir por " - " solo cuando no sea un rango horario/numérico (ej. "9 - 14" o "9:00 - 14:00")
+        const parts = [];
+        let start = 0;
+        const re = /\s+-\s+/g;
+        let m;
+        while ((m = re.exec(stripped)) !== null) {
+            const before = stripped.slice(0, m.index).trimEnd();
+            const after = stripped.slice(m.index + m[0].length).trimStart();
+            const isRange = /\d$/.test(before) && /^\d/.test(after);
+            if (!isRange) {
+                parts.push(stripped.slice(start, m.index));
+                start = m.index + m[0].length;
+            }
+        }
+        parts.push(stripped.slice(start));
+        parts.forEach(p => {
+            const item = p.trim();
+            if (item.length > 0 && item !== '...' && item !== '…') {
+                result.push(item);
+            }
+        });
+    });
+    return result;
 }
 
 function splitDeptDisplayTitle(rawName, contactName = '') {
@@ -176,19 +223,22 @@ async function renderDepartamentos(isBack = false) {
             const fnItems = parseDeptFunctionsList(dept.functions);
             const fnPreview = fnItems.length > 0 ? fnItems.join(' · ') : (dept.functions || 'Sin funciones especificadas');
 
-            const cleanPhone = String(dept.phone || '').replace(/[^\d+]/g, '');
+            const cleanPhone = _extractDeptPrimaryPhone(dept.phone);
             const hasPhone = /\d{6,}/.test(cleanPhone.replace(/\D/g, ''));
-            const cleanWa = String(dept.whatsapp || dept.phone || '').replace(/\D/g, '');
+            const cleanWa = _extractDeptPrimaryPhone(dept.whatsapp || dept.phone).replace(/\D/g, '');
             const hasWa = /\d{6,}/.test(cleanWa);
             const searchKey = escapeDeptHtml(_normDeptSearch(`${dept.name || ''} ${displayArea} ${contactName} ${dept.functions || ''}`));
             const safeIdAttr = escapeDeptHtml(dept.id);
 
             contentHtml += `
                 <div class="dept-card"
+                     role="button"
+                     tabindex="0"
                      style="--dept-accent: ${theme.accent};"
                      data-search="${searchKey}"
                      data-dept-id="${safeIdAttr}"
-                     onclick="openDeptDetailModal(this.dataset.deptId)">
+                     onclick="openDeptDetailModal(this.dataset.deptId)"
+                     onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDeptDetailModal(this.dataset.deptId);}">
                     <div class="dept-card-icon" style="background: ${theme.bg}; color: ${theme.color};">
                         <span class="material-icons-round">${theme.icon}</span>
                     </div>
@@ -366,10 +416,10 @@ async function openDeptDetailModal(id) {
     const contactName = String(dept.contactName || '').trim() || 'Responsable no asignado';
 
     const rawPhone = String(dept.phone || '').trim();
-    const cleanPhone = rawPhone.replace(/[^\d+]/g, '');
+    const cleanPhone = _extractDeptPrimaryPhone(rawPhone);
     const hasPhone = /\d{6,}/.test(cleanPhone.replace(/\D/g, ''));
-    const rawWa = String(dept.whatsapp || '').trim();
-    const cleanWa = rawWa.replace(/\D/g, '');
+    const rawWa = String(dept.whatsapp || dept.phone || '').trim();
+    const cleanWa = _extractDeptPrimaryPhone(rawWa).replace(/\D/g, '');
     const hasWa = /\d{6,}/.test(cleanWa);
     const cleanMail = String(dept.mail || '').trim();
     const safeIdAttr = escapeDeptHtml(dept.id);
@@ -493,24 +543,36 @@ async function openDeptDetailModal(id) {
     `;
 
     document.getElementById('deptDetailModal').classList.add('open');
+    _syncDeptBodyScroll();
 }
 
 async function openDeptModal(id = null) {
-    if (id) closeDeptDetailModal();
+    injectDeptModals();
+    const modal = document.getElementById('newDeptModal');
     const form = document.getElementById('newDeptForm');
-    if (form) form.reset();
-    document.getElementById('deptId').value = '';
-    document.getElementById('deptCreatedAt').value = '';
-
+    const saveBtn = form ? form.querySelector('.dept-btn-save') : null;
     const titleEl = document.getElementById('deptFormModalTitle');
-    if (titleEl) titleEl.textContent = id ? 'Editar Departamento' : 'Nuevo Departamento';
 
-    if (id) {
-        const depts = await dataManager.getDepartamentos();
-        const data = depts.find(d => String(d.id) === String(id));
+    if (saveBtn) saveBtn.disabled = true;
+
+    try {
+        let data = null;
+        if (id) {
+            const depts = await dataManager.getDepartamentos();
+            data = depts.find(d => String(d.id) === String(id)) || null;
+            if (!data) {
+                alert('Departamento no encontrado.');
+                return;
+            }
+            closeDeptDetailModal();
+        }
+
+        if (form) form.reset();
+        document.getElementById('deptId').value = data ? data.id : '';
+        document.getElementById('deptCreatedAt').value = data ? (data.createdAt || '') : '';
+        if (titleEl) titleEl.textContent = data ? 'Editar Departamento' : 'Nuevo Departamento';
+
         if (data) {
-            document.getElementById('deptId').value = data.id;
-            document.getElementById('deptCreatedAt').value = data.createdAt || '';
             document.getElementById('deptName').value = data.name || '';
             document.getElementById('deptContactName').value = data.contactName || '';
             document.getElementById('deptFunctions').value = data.functions || '';
@@ -518,46 +580,95 @@ async function openDeptModal(id = null) {
             document.getElementById('deptWhatsapp').value = data.whatsapp || '';
             document.getElementById('deptMail').value = data.mail || '';
         }
-    }
 
-    document.getElementById('newDeptModal').classList.add('open');
+        if (modal) {
+            modal.classList.add('open');
+            _syncDeptBodyScroll();
+        }
+    } catch (e) {
+        console.error('Error abriendo modal departamento:', e);
+        alert('No se pudo cargar el departamento: ' + (e && e.message ? e.message : e));
+    } finally {
+        if (saveBtn) saveBtn.disabled = false;
+    }
 }
 
 async function saveNewDepartment() {
+    const form = document.getElementById('newDeptForm');
+    const saveBtn = form ? form.querySelector('.dept-btn-save') : null;
+    if (saveBtn && saveBtn.disabled) return;
+
+    const name = document.getElementById('deptName').value.trim();
+    if (!name) {
+        alert('El nombre del departamento es obligatorio.');
+        const nameEl = document.getElementById('deptName');
+        if (nameEl) nameEl.focus();
+        return;
+    }
+
     const id = document.getElementById('deptId').value;
     const existingCreatedAt = document.getElementById('deptCreatedAt').value;
+    const nowIso = new Date().toISOString();
     const data = {
         id: id || undefined,
-        name: document.getElementById('deptName').value.trim(),
+        name,
         contactName: document.getElementById('deptContactName').value.trim(),
         functions: document.getElementById('deptFunctions').value.trim(),
         phone: document.getElementById('deptPhone').value.trim(),
         whatsapp: document.getElementById('deptWhatsapp').value.trim(),
         mail: document.getElementById('deptMail').value.trim(),
-        createdAt: existingCreatedAt || new Date().toISOString()
+        createdAt: existingCreatedAt || nowIso,
+        updatedAt: nowIso
     };
 
-    await dataManager.saveDepartamento(data);
-    closeDeptModal();
-    closeDeptDetailModal();
-    renderDepartamentos();
+    const prevHtml = saveBtn ? saveBtn.innerHTML : '';
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = '<span class="material-icons-round animate-spin">sync</span><span>Guardando...</span>';
+    }
+    try {
+        await dataManager.saveDepartamento(data);
+        closeDeptModal();
+        closeDeptDetailModal();
+        await renderDepartamentos(true);
+    } catch (e) {
+        console.error('Error guardando departamento:', e);
+        alert('No se pudo guardar el departamento: ' + (e && e.message ? e.message : e));
+    } finally {
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = prevHtml;
+        }
+    }
 }
 
 async function handleDeleteDept(id) {
+    const delBtn = document.querySelector('#deptDetailModal .dept-footer-delete');
+    if (delBtn && delBtn.disabled) return;
     if (!confirm('¿Deseas eliminar este departamento?')) return;
-    await dataManager.deleteDepartamento(id);
-    closeDeptDetailModal();
-    renderDepartamentos();
+    if (delBtn) delBtn.disabled = true;
+    try {
+        await dataManager.deleteDepartamento(id);
+        closeDeptDetailModal();
+        await renderDepartamentos(true);
+    } catch (e) {
+        console.error('Error eliminando departamento:', e);
+        alert('No se pudo eliminar el departamento: ' + (e && e.message ? e.message : e));
+    } finally {
+        if (delBtn) delBtn.disabled = false;
+    }
 }
 
 function closeDeptModal() {
     const el = document.getElementById('newDeptModal');
     if (el) el.classList.remove('open');
+    _syncDeptBodyScroll();
 }
 
 function closeDeptDetailModal() {
     const el = document.getElementById('deptDetailModal');
     if (el) el.classList.remove('open');
+    _syncDeptBodyScroll();
 }
 
 // Globales

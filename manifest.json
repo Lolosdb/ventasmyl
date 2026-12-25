@@ -7,8 +7,8 @@
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#ffffff",
-  "theme_color": "#ffffff",
+  "background_color": "#0284c7",
+  "theme_color": "#0284c7",
   "icons": [
     {
       "src": "src/assets/icon_192.png",
@@ -27,6 +27,36 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Nuevo Pedido",
+      "short_name": "Pedidos",
+      "description": "Ir a pedidos y registrar venta",
+      "url": "./index.html#pedidos",
+      "icons": [{ "src": "src/assets/icon_192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Clientes",
+      "short_name": "Clientes",
+      "description": "Consultar y buscar clientes",
+      "url": "./index.html#clientes",
+      "icons": [{ "src": "src/assets/icon_192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Mapa",
+      "short_name": "Mapa",
+      "description": "Ver clientes y posibles en el mapa",
+      "url": "./index.html#mapa",
+      "icons": [{ "src": "src/assets/icon_192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Notas de visita",
+      "short_name": "Inicio",
+      "description": "Abrir Dashboard y recordatorios",
+      "url": "./index.html#dash",
+      "icons": [{ "src": "src/assets/icon_192.png", "sizes": "192x192" }]
     }
   ]
 }

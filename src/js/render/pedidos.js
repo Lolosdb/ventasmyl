@@ -28,6 +28,66 @@ function normalizePedidosSearch(text) {
         .trim();
 }
 
+function _toLocalISODate(d = new Date()) {
+    const dateObj = d instanceof Date ? d : new Date(d);
+    if (Number.isNaN(dateObj.getTime())) return '';
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const day = String(dateObj.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+function _getOrderYearForSort(o) {
+    if (!o) return 0;
+    if (o.year) {
+        const py = parseInt(o.year, 10);
+        if (!Number.isNaN(py) && py > 0) return py;
+    }
+    if (typeof getYearFromDate === 'function') {
+        const gy = getYearFromDate(o.date || o.dateISO);
+        if (gy) return gy;
+    }
+    const idYear = parseInt(String(o.id || '').split('-')[0], 10);
+    return Number.isNaN(idYear) ? 0 : idYear;
+}
+
+function _syncPedidosBodyScroll() {
+    if (typeof window.syncModalBodyScroll === 'function') {
+        window.syncModalBodyScroll();
+        return;
+    }
+    const hasOpen = Boolean(document.querySelector('.modal-overlay.open, #navMenu.open'));
+    document.body.classList.toggle('no-scroll', hasOpen);
+    if (!hasOpen) document.body.style.overflow = '';
+}
+
+function _parsePedidoLocalDate(val) {
+    if (!val) return null;
+    if (val instanceof Date) {
+        return Number.isNaN(val.getTime()) ? null : new Date(val.getFullYear(), val.getMonth(), val.getDate());
+    }
+    const raw = String(val).trim();
+    if (!raw) return null;
+    const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) {
+        const y = parseInt(isoMatch[1], 10);
+        const m = parseInt(isoMatch[2], 10);
+        const d = parseInt(isoMatch[3], 10);
+        const dt = new Date(y, m - 1, d);
+        return (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) ? dt : null;
+    }
+    const esMatch = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (esMatch) {
+        const d = parseInt(esMatch[1], 10);
+        const m = parseInt(esMatch[2], 10);
+        const y = parseInt(esMatch[3], 10);
+        const dt = new Date(y, m - 1, d);
+        return (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) ? dt : null;
+    }
+    const dt = new Date(raw);
+    return Number.isNaN(dt.getTime()) ? null : new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+}
+
 function toInputDateValue(dateValue) {
     if (!dateValue) return '';
     const str = String(dateValue).trim();
@@ -41,9 +101,9 @@ function toInputDateValue(dateValue) {
             return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
         }
     }
-    const d = new Date(str);
-    if (Number.isNaN(d.getTime())) return '';
-    return d.toISOString().split('T')[0];
+    const d = _parsePedidoLocalDate(str);
+    if (!d) return '';
+    return _toLocalISODate(d);
 }
 
 function getOrderPendingTampoAmount(order) {
@@ -53,9 +113,8 @@ function getOrderPendingTampoAmount(order) {
 }
 
 function formatPedidoShortDate(dateValue) {
-    if (!dateValue) return '';
-    const d = new Date(dateValue);
-    if (Number.isNaN(d.getTime())) return '';
+    const d = _parsePedidoLocalDate(dateValue);
+    if (!d) return '';
     const day = String(d.getDate()).padStart(2, '0');
     const month = String(d.getMonth() + 1).padStart(2, '0');
     const year = String(d.getFullYear()).slice(-2);
@@ -63,9 +122,8 @@ function formatPedidoShortDate(dateValue) {
 }
 
 function formatPedidoDayMonth(dateValue) {
-    if (!dateValue) return '';
-    const d = new Date(dateValue);
-    if (Number.isNaN(d.getTime())) return '';
+    const d = _parsePedidoLocalDate(dateValue);
+    if (!d) return '';
     const day = String(d.getDate()).padStart(2, '0');
     const month = String(d.getMonth() + 1).padStart(2, '0');
     return `${day}/${month}`;
@@ -191,10 +249,10 @@ async function renderPedidos(isBack = false) {
     const orders = await dataManager.getOrders();
     // Ordenar por año descendente y luego por ID descendente
     const sortedOrders = orders.sort((a, b) => {
-        const yearA = parseInt(String(a.id).split('-')[0]) || 0;
-        const yearB = parseInt(String(b.id).split('-')[0]) || 0;
+        const yearA = _getOrderYearForSort(a);
+        const yearB = _getOrderYearForSort(b);
         if (yearB !== yearA) return yearB - yearA;
-        return (b.displayId || 0) - (a.displayId || 0);
+        return (parseInt(b.displayId, 10) || 0) - (parseInt(a.displayId, 10) || 0);
     });
 
     _allSortedPedidos = sortedOrders;
@@ -442,7 +500,7 @@ function injectPedidoModals() {
     
     const modalsHtml = `
     <!-- Modal Nuevo / Editar Pedido -->
-    <div id="newOrderModal" class="modal-overlay new-order-modal">
+    <div id="newOrderModal" class="modal-overlay new-order-modal" onclick="if(event.target===this) closeNewOrderModal()">
         <div class="modal-content">
             <div class="modal-header order-modal-header">
                 <div class="order-modal-head-left">
@@ -514,7 +572,7 @@ function injectPedidoModals() {
                         <div class="order-field">
                             <label class="order-form-label" for="orderAmount">IMPORTE TOTAL</label>
                             <div class="order-currency-box">
-                                <input type="number" step="1" inputmode="numeric" id="orderAmount" class="order-input order-currency-input" placeholder="0" required oninput="syncOrderBillingUI()" onkeydown="handleOrderFormEnter(event, 'orderNoTampo')">
+                                <input type="number" step="1" min="0" inputmode="numeric" id="orderAmount" class="order-input order-currency-input" placeholder="0" required oninput="syncOrderBillingUI()" onkeydown="handleOrderFormEnter(event, 'orderNoTampo')">
                                 <span class="order-currency-unit">€</span>
                             </div>
                         </div>
@@ -607,7 +665,7 @@ function injectPedidoModals() {
     </div>
 
     <!-- Modal Exportar -->
-    <div id="exportPedidosModal" class="modal-overlay">
+    <div id="exportPedidosModal" class="modal-overlay" onclick="if(event.target===this) closeExportPedidosModal()">
         <div class="modal-content" style="max-width: 450px;">
             <div class="modal-header" style="background-color: #009ee3; padding: 1.25rem 1.5rem;">
                 <h2 class="text-xl font-bold">Exportar a Excel</h2>
@@ -678,11 +736,11 @@ function injectPedidoModals() {
     </div>
 
     <!-- Modal Previsualización Pedidos -->
-    <div id="previewPedidosModal" class="modal-overlay">
+    <div id="previewPedidosModal" class="modal-overlay" onclick="if(event.target===this) closePreviewPedidosModal()">
         <div class="modal-content" style="max-width: 90%; width: 600px;">
             <div class="modal-header">
                 <h2 class="text-xl font-bold">Vista Previa Informe</h2>
-                <button class="icon-btn text-white" onclick="document.getElementById('previewPedidosModal').classList.remove('open')">
+                <button class="icon-btn text-white" onclick="closePreviewPedidosModal()">
                     <span class="material-icons-round">close</span>
                 </button>
             </div>
@@ -913,7 +971,7 @@ function onOrderClientSearchInput(val) {
 
 async function openNewOrderModal(options = {}) {
     injectPedidoModals();
-    refreshOrderClientsDatalist();
+    await refreshOrderClientsDatalist();
     const modal = document.getElementById('newOrderModal');
     modal.style.zIndex = '';
     const form = document.getElementById('newOrderForm');
@@ -932,10 +990,11 @@ async function openNewOrderModal(options = {}) {
     const headIcon = document.getElementById('orderModalHeadIcon');
     if (headIcon) headIcon.textContent = 'add_shopping_cart';
     
-    document.getElementById('orderDate').value = new Date().toISOString().split('T')[0];
+    document.getElementById('orderDate').value = _toLocalISODate(new Date());
     delete document.getElementById('orderId').dataset.originalId;
     
     modal.classList.add('open');
+    _syncPedidosBodyScroll();
     // Limpiar botón borrar buscador y sincronizar UI dinámica
     const clearBtn = document.getElementById('clearOrderClientBtn');
     if (clearBtn) clearBtn.style.display = 'none';
@@ -986,6 +1045,39 @@ function closeNewOrderModal() {
     hideOrderClientSuggestions();
     const modal = document.getElementById('newOrderModal');
     if (modal) modal.classList.remove('open');
+    _syncPedidosBodyScroll();
+}
+
+function closePreviewPedidosModal() {
+    const modal = document.getElementById('previewPedidosModal');
+    if (modal) modal.classList.remove('open');
+    _syncPedidosBodyScroll();
+}
+
+async function _refreshAfterOrderChange() {
+    const view = window.currentView;
+    if (view === 'mapa' && typeof renderMapa === 'function') {
+        await renderMapa(true);
+    } else if (view === 'clientes' && typeof renderClientes === 'function') {
+        await renderClientes(true);
+    } else if (view === 'dash' && typeof renderDash === 'function') {
+        await renderDash(true);
+    } else if (view === 'alertas' && typeof renderAlertas === 'function') {
+        await renderAlertas(true);
+    } else if (view === 'ideas' && typeof renderIdeas === 'function') {
+        await renderIdeas(true);
+    } else {
+        const prevSearch = document.getElementById('searchPedidosInput')?.value || '';
+        const prevStatus = window.currentPedidosStatusFilter || 'all';
+        await renderPedidos(true);
+        const searchEl = document.getElementById('searchPedidosInput');
+        if (searchEl && prevSearch) {
+            searchEl.value = prevSearch;
+        }
+        if (prevSearch || (prevStatus && prevStatus !== 'all')) {
+            filterPedidos();
+        }
+    }
 }
 
 async function autoIncrementOrderNumber(options = {}) {
@@ -1017,23 +1109,53 @@ function handleOrderFormEnter(event, nextId) {
 }
 
 async function saveNewOrder() {
+    const form = document.getElementById('newOrderForm');
+    const saveBtn = form ? (form.querySelector('.order-btn-save') || form.querySelector('button[type="submit"]')) : null;
+    if (saveBtn && saveBtn.disabled) return;
+
     const date = document.getElementById('orderDate').value;
     const rawShop = document.getElementById('orderClient').value.trim();
     const explicitCode = (document.getElementById('orderClientCode')?.value || '').trim();
-    const amountRaw = document.getElementById('orderAmount').value;
-    const amount = typeof window.parseIntegerEuro === 'function' ? window.parseIntegerEuro(amountRaw) : Math.round(parseFloat(String(amountRaw || '').replace(/\./g, '').replace(',', '.')));
+    const parseEuroLocal = (raw) => {
+        if (typeof window.parseIntegerEuro === 'function') {
+            return window.parseIntegerEuro(raw);
+        }
+        let s = String(raw ?? '').trim().replace(/€/g, '').replace(/\s+/g, '');
+        if (!s) return NaN;
+        if (s.includes(',')) {
+            s = s.replace(/\./g, '').replace(',', '.');
+        } else if (s.includes('.') && !/^\d{1,2}$/.test(s.slice(s.lastIndexOf('.') + 1))) {
+            s = s.replace(/\./g, '');
+        }
+        const n = parseFloat(s);
+        return Number.isFinite(n) ? Math.round(n) : NaN;
+    };
+
+    const amount = parseEuroLocal(document.getElementById('orderAmount').value);
     const rawOrderId = (document.getElementById('orderId').value || '').trim();
     const displayId = parseInt(rawOrderId, 10);
     const noTampo = document.getElementById('orderNoTampo').value;
-    const rawNoTampoVal = document.getElementById('orderNoTampoAmount')?.value;
-    const rawNoTampoAmount = typeof window.parseIntegerEuro === 'function' ? window.parseIntegerEuro(rawNoTampoVal) : Math.round(parseFloat(String(rawNoTampoVal || '').replace(/\./g, '').replace(',', '.')));
-    const noTampoAmount = (noTampo && !isNaN(rawNoTampoAmount) && rawNoTampoAmount > 0) ? rawNoTampoAmount : 0;
+    const rawNoTampoAmount = parseEuroLocal(document.getElementById('orderNoTampoAmount')?.value);
+    if (noTampo && Number.isFinite(rawNoTampoAmount) && rawNoTampoAmount < 0) {
+        alert('El importe facturado sin tampo no puede ser negativo.');
+        const partialEl = document.getElementById('orderNoTampoAmount');
+        if (partialEl) partialEl.focus();
+        return;
+    }
+    const noTampoAmount = (noTampo && Number.isFinite(rawNoTampoAmount) && rawNoTampoAmount > 0) ? Math.round(rawNoTampoAmount) : 0;
     const facturadoTodo = document.getElementById('orderFacturadoTodo').value;
     const comments = document.getElementById('orderComments').value;
     const isNewClient = document.getElementById('isNewClientSwitch').checked;
 
     if (!date || !rawShop || isNaN(amount)) {
         alert('Por favor, rellena los campos obligatorios (fecha, cliente e importe).');
+        return;
+    }
+
+    if (amount < 0) {
+        alert('El importe total del pedido no puede ser negativo.');
+        const amountEl = document.getElementById('orderAmount');
+        if (amountEl) amountEl.focus();
         return;
     }
 
@@ -1051,75 +1173,85 @@ async function saveNewOrder() {
         return;
     }
 
-    // Resolver cliente por código o por nombre (tolerante a espacios y tildes)
-    const clients = await dataManager.getClients();
-    const lookup = dataManager.buildClientLookup(clients);
-    let matchedClient = null;
-    if (explicitCode && lookup.byCode.has(explicitCode)) {
-        matchedClient = lookup.byCode.get(explicitCode);
-        // Verificar que el usuario no haya cambiado el texto manualmente a otra tienda distinta tras seleccionar
-        if (normalizeTextKey(matchedClient.name) !== normalizeTextKey(rawShop)) {
-            matchedClient = dataManager.resolveClientForOrder(rawShop, lookup);
-        }
-    } else {
-        matchedClient = dataManager.resolveClientForOrder(rawShop, lookup);
-    }
-
-    const clientCode = matchedClient ? String(matchedClient.code).trim() : null;
-    const shop = matchedClient && matchedClient.name ? matchedClient.name.trim() : rawShop;
-
-    const parsedDate = new Date(date);
-    const year = (typeof getYearFromDate === 'function' ? getYearFromDate(date) : null) || parsedDate.getFullYear();
-    if (!year || Number.isNaN(year) || Number.isNaN(parsedDate.getTime())) {
+    const parsedDate = _parsePedidoLocalDate(date);
+    const year = (parsedDate ? parsedDate.getFullYear() : null) || (typeof getYearFromDate === 'function' ? getYearFromDate(date) : null);
+    if (!year || Number.isNaN(year) || !parsedDate) {
         alert('La fecha del pedido no es válida.');
         return;
     }
-    const compositeId = `${year}-${displayId}`;
 
-    const originalId = document.getElementById('orderId').dataset.originalId;
-    const existingTarget = await dataManager.getOrderById(compositeId);
-    if (existingTarget && (!originalId || originalId !== compositeId)) {
-        const existingShop = existingTarget.shop || 'Sin cliente';
-        if (!confirm(`Ya existe el pedido #${displayId} (${year}) de "${existingShop}". ¿Deseas sobrescribirlo?`)) {
-            const idEl = document.getElementById('orderId');
-            if (idEl) idEl.focus();
-            return;
+    const prevSaveHtml = saveBtn ? saveBtn.innerHTML : '';
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = '<span class="material-icons-round animate-spin" style="font-size: 20px;">sync</span><span>Guardando...</span>';
+    }
+
+    try {
+        // Resolver cliente por código o por nombre (tolerante a espacios y tildes)
+        const clients = await dataManager.getClients();
+        const lookup = dataManager.buildClientLookup(clients);
+        let matchedClient = null;
+        if (explicitCode && lookup.byCode.has(explicitCode)) {
+            matchedClient = lookup.byCode.get(explicitCode);
+            // Verificar que el usuario no haya cambiado el texto manualmente a otra tienda distinta tras seleccionar
+            if (normalizeTextKey(matchedClient.name) !== normalizeTextKey(rawShop)) {
+                matchedClient = dataManager.resolveClientForOrder(rawShop, lookup);
+            }
+        } else {
+            matchedClient = dataManager.resolveClientForOrder(rawShop, lookup);
         }
-    }
-    
-    const orderData = {
-        id: compositeId,
-        displayId,
-        date,
-        dateISO: parsedDate.toISOString(),
-        shop,
-        clientCode,
-        amount,
-        noTampo,
-        noTampoAmount,
-        facturadoTodo,
-        comments,
-        year,
-        persistedIsNewClient: isNewClient
-    };
 
-    await dataManager.createOrder(orderData);
-    if (originalId && originalId !== compositeId) {
-        await dataManager.deleteOrder(originalId);
-    }
-    closeNewOrderModal();
-    if (window.currentView === 'mapa' && typeof renderMapa === 'function') {
-        renderMapa(true);
-    } else if (window.currentView === 'clientes' && typeof renderClientes === 'function') {
-        renderClientes(true);
-    } else {
-        renderPedidos();
+        const clientCode = matchedClient ? String(matchedClient.code).trim() : null;
+        const shop = matchedClient && matchedClient.name ? matchedClient.name.trim() : rawShop;
+        const compositeId = `${year}-${displayId}`;
+
+        const originalId = document.getElementById('orderId').dataset.originalId;
+        const existingTarget = await dataManager.getOrderById(compositeId);
+        if (existingTarget && (!originalId || originalId !== compositeId)) {
+            const existingShop = existingTarget.shop || 'Sin cliente';
+            if (!confirm(`Ya existe el pedido #${displayId} (${year}) de "${existingShop}". ¿Deseas sobrescribirlo?`)) {
+                const idEl = document.getElementById('orderId');
+                if (idEl) idEl.focus();
+                return;
+            }
+        }
+
+        const orderData = {
+            id: compositeId,
+            displayId,
+            date: _toLocalISODate(parsedDate),
+            dateISO: new Date(parsedDate.getFullYear(), parsedDate.getMonth(), parsedDate.getDate(), 12, 0, 0).toISOString(),
+            shop,
+            clientCode,
+            amount,
+            noTampo,
+            noTampoAmount,
+            facturadoTodo,
+            comments,
+            year,
+            persistedIsNewClient: isNewClient
+        };
+
+        await dataManager.createOrder(orderData);
+        if (originalId && originalId !== compositeId) {
+            await dataManager.deleteOrder(originalId);
+        }
+        closeNewOrderModal();
+        await _refreshAfterOrderChange();
+    } catch (e) {
+        console.error('Error guardando pedido:', e);
+        alert('Error al guardar el pedido: ' + (e && e.message ? e.message : e));
+    } finally {
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = prevSaveHtml;
+        }
     }
 }
 
 async function openEditOrderModal(orderId) {
     injectPedidoModals();
-    refreshOrderClientsDatalist();
+    await refreshOrderClientsDatalist();
     const order = await dataManager.getOrderById(orderId);
     if (!order) return;
 
@@ -1127,6 +1259,7 @@ async function openEditOrderModal(orderId) {
     modal.style.zIndex = '';
     hideOrderClientSuggestions();
     modal.classList.add('open');
+    _syncPedidosBodyScroll();
     
     const title = document.getElementById('orderModalTitle') || modal.querySelector('h2');
     if (title) title.textContent = 'Editar Pedido';
@@ -1174,36 +1307,52 @@ async function openEditOrderModal(orderId) {
 async function deleteCurrentOrder() {
     const idToDelete = document.getElementById('orderId').dataset.originalId;
     if (!idToDelete) return;
+    const delBtn = document.querySelector('#btnDeleteOrder .order-btn-delete');
+    if (delBtn && delBtn.disabled) return;
     if (!confirm('¿Seguro que quieres eliminar este pedido?')) return;
-    
-    await dataManager.deleteOrder(idToDelete);
-    closeNewOrderModal();
-    renderPedidos();
+
+    if (delBtn) delBtn.disabled = true;
+    try {
+        await dataManager.deleteOrder(idToDelete);
+        closeNewOrderModal();
+        await _refreshAfterOrderChange();
+    } catch (e) {
+        console.error('Error eliminando pedido:', e);
+        alert('Error al eliminar el pedido: ' + (e && e.message ? e.message : e));
+    } finally {
+        if (delBtn) delBtn.disabled = false;
+    }
 }
 
 function openExportPedidosModal() {
     injectPedidoModals();
     document.getElementById('exportPedidosModal').classList.add('open');
-    const today = new Date().toISOString().split('T')[0];
+    _syncPedidosBodyScroll();
+    const today = _toLocalISODate(new Date());
     document.getElementById('exportEndDate').value = today;
     // Por defecto, mostrar todo el año actual para evitar confusión (3 pedidos vs 5)
-    const firstDay = new Date(new Date().getFullYear(), 0, 1).toISOString().split('T')[0];
+    const firstDay = _toLocalISODate(new Date(new Date().getFullYear(), 0, 1));
     document.getElementById('exportStartDate').value = firstDay;
 }
 
 function closeExportPedidosModal() {
-    document.getElementById('exportPedidosModal').classList.remove('open');
+    const modal = document.getElementById('exportPedidosModal');
+    if (modal) modal.classList.remove('open');
+    _syncPedidosBodyScroll();
 }
 
 function _filterOrdersForExport(orders, lookup, start, end, shopQuery, locationQuery) {
-    const startD = new Date(start); startD.setHours(0, 0, 0, 0);
-    const endD = new Date(end); endD.setHours(23, 59, 59, 999);
+    const startD = _parsePedidoLocalDate(start);
+    const endD = _parsePedidoLocalDate(end);
+    if (!startD || !endD) return [];
+    startD.setHours(0, 0, 0, 0);
+    endD.setHours(23, 59, 59, 999);
     const shopFilter = normalizeTextKey(shopQuery);
     const locationFilter = normalizeTextKey(locationQuery);
 
     return orders.filter(o => {
-        const d = new Date(o.dateISO || o.date);
-        if (!(d >= startD && d <= endD)) return false;
+        const d = _parsePedidoLocalDate(o.dateISO || o.date);
+        if (!d || !(d >= startD && d <= endD)) return false;
 
         const c = dataManager.resolveClientForOrder(o, lookup) || {};
         const displayShop = normalizeTextKey(c.name || o.shop || '');
@@ -1228,17 +1377,28 @@ async function previewPedidosReport() {
         const locationFilter = document.getElementById('exportFilterLocation').value;
 
         if (!start || !end) return alert("Selecciona fechas para previsualizar");
+        const startCheck = _parsePedidoLocalDate(start);
+        const endCheck = _parsePedidoLocalDate(end);
+        if (!startCheck || !endCheck || startCheck > endCheck) {
+            return alert("La fecha de inicio no puede ser posterior a la de fin.");
+        }
 
         const orders = await dataManager.getOrders();
         const clients = await dataManager.getClients();
         const lookup = dataManager.buildClientLookup(clients);
 
         const filtered = _filterOrdersForExport(orders, lookup, start, end, shopFilter, locationFilter)
-            .sort((a,b) => (b.displayId || 0) - (a.displayId || 0));
+            .sort((a, b) => {
+                const yA = _getOrderYearForSort(a);
+                const yB = _getOrderYearForSort(b);
+                if (yB !== yA) return yB - yA;
+                return (parseInt(b.displayId, 10) || 0) - (parseInt(a.displayId, 10) || 0);
+            });
 
         const content = document.getElementById('previewPedidosContent');
         const modal = document.getElementById('previewPedidosModal');
 
+        const totalPeriodo = Math.round(filtered.reduce((sum, o) => sum + (parseFloat(o.amount) || 0), 0));
         let html = `
             <div class="report-preview-kpi-grid">
                 <div class="report-preview-kpi-card">
@@ -1247,7 +1407,7 @@ async function previewPedidosReport() {
                 </div>
                 <div class="report-preview-kpi-card is-primary">
                     <p class="report-preview-kpi-label">Total Periodo</p>
-                    <h3 class="report-preview-kpi-val">${formatCurrency(Math.round(filtered.reduce((sum, o) => sum + (o.amount || 0), 0)))}</h3>
+                    <h3 class="report-preview-kpi-val">${formatCurrency(totalPeriodo)}</h3>
                 </div>
             </div>
             <div class="report-preview-table-wrap">
@@ -1263,11 +1423,14 @@ async function previewPedidosReport() {
         `;
 
         filtered.slice(0, 100).forEach(o => {
+            const c = dataManager.resolveClientForOrder(o, lookup) || {};
+            const displayShop = c.name || o.shop || '';
+            const amt = Math.round(parseFloat(o.amount) || 0);
             html += `
                 <tr>
                     <td style="font-weight: 700; color: #64748b;">${escapePedidosHtml(o.displayId)}</td>
-                    <td class="is-shop">${escapePedidosHtml(o.shop)}</td>
-                    <td class="is-amount">${formatCurrency(Math.round(o.amount || 0))}</td>
+                    <td class="is-shop">${escapePedidosHtml(displayShop)}</td>
+                    <td class="is-amount">${formatCurrency(amt)}</td>
                 </tr>
             `;
         });
@@ -1278,6 +1441,7 @@ async function previewPedidosReport() {
         html += '</tbody></table></div>';
         content.innerHTML = html;
         modal.classList.add('open');
+        _syncPedidosBodyScroll();
     } catch (e) {
         console.error(e);
         alert("Error al cargar previsualización");
@@ -1286,30 +1450,44 @@ async function previewPedidosReport() {
 
 async function executeExportXlsx() {
     try {
+        if (typeof XLSX === 'undefined') {
+            return alert("La librería de Excel no está cargada. Recarga la app con conexión.");
+        }
         const start = document.getElementById('exportStartDate').value;
         const end = document.getElementById('exportEndDate').value;
         const shopFilter = document.getElementById('exportFilterClient').value;
         const locationFilter = document.getElementById('exportFilterLocation').value;
 
         if (!start || !end) return alert("Selecciona fechas para exportar");
+        const startCheck = _parsePedidoLocalDate(start);
+        const endCheck = _parsePedidoLocalDate(end);
+        if (!startCheck || !endCheck || startCheck > endCheck) {
+            return alert("La fecha de inicio no puede ser posterior a la de fin.");
+        }
 
         const orders = await dataManager.getOrders();
         const clients = await dataManager.getClients();
         const lookup = dataManager.buildClientLookup(clients);
 
         const filtered = _filterOrdersForExport(orders, lookup, start, end, shopFilter, locationFilter)
-            .sort((a,b) => (a.displayId || 0) - (b.displayId || 0));
+            .sort((a, b) => {
+                const yA = _getOrderYearForSort(a);
+                const yB = _getOrderYearForSort(b);
+                if (yA !== yB) return yA - yB;
+                return (parseInt(a.displayId, 10) || 0) - (parseInt(b.displayId, 10) || 0);
+            });
 
         if (filtered.length === 0) return alert("No hay pedidos para este filtro");
 
         const wb = XLSX.utils.book_new();
         const data = filtered.map(o => {
             const c = dataManager.resolveClientForOrder(o, lookup) || {};
+            const dObj = _parsePedidoLocalDate(o.dateISO || o.date);
             return {
                 "Nº": o.displayId || String(o.id).split('-').pop(),
-                "FECHA": new Date(o.dateISO || o.date).toLocaleDateString('es-ES'),
+                "FECHA": dObj ? dObj.toLocaleDateString('es-ES') : '',
                 "TIENDA": (c.name || o.shop || '').toUpperCase(),
-                "IMPORTE": Math.round(o.amount || 0),
+                "IMPORTE": Math.round(parseFloat(o.amount) || 0),
                 "PROVINCIA": (c.province || "---").toUpperCase(),
                 "POBLACIÓN": (c.location || "---").toUpperCase(),
                 "NOTAS": o.comments || ''
@@ -1335,7 +1513,7 @@ async function executeExportXlsx() {
                     };
 
                     // Formato de número: Separador de miles (#,##0)
-                    if (ws[addr].t === 'n') {
+                    if (typeof ws[addr].v === 'number') {
                         ws[addr].z = '#,##0';
                     }
 
@@ -1346,7 +1524,7 @@ async function executeExportXlsx() {
                         ws[addr].s.border = { bottom: { style: "thin" } };
                     }
 
-                    const val = ws[addr].v ? String(ws[addr].v) : "";
+                    const val = (ws[addr].v !== undefined && ws[addr].v !== null) ? String(ws[addr].v) : "";
                     if (val.length > maxWidth) maxWidth = val.length;
                 }
                 colWidths.push({ wch: maxWidth + 4 });
@@ -1385,6 +1563,7 @@ window.clearOrderDateField = clearOrderDateField;
 window.updateOrderModalSubtitle = updateOrderModalSubtitle;
 window.openExportPedidosModal = openExportPedidosModal;
 window.closeExportPedidosModal = closeExportPedidosModal;
+window.closePreviewPedidosModal = closePreviewPedidosModal;
 window.executeExportXlsx = executeExportXlsx;
 window.previewPedidosReport = previewPedidosReport;
 window.clearPedidosSearch = clearPedidosSearch;

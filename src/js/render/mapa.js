@@ -8,6 +8,69 @@ window._mapClusterGroup = null;
 window._mapMarkerItems = [];
 window._mapStatusFilter = window._mapStatusFilter || 'all';
 
+let _mapInitGen = 0;
+let _mapAutoLocateTimer = null;
+let _mapSearchOpenTimer = null;
+let _mapToastTimer = null;
+let _mapTileOfflineWarned = false;
+
+function _parseMapValidCoords(lat, lng) {
+    if (typeof window.parseValidCoords === 'function') {
+        return window.parseValidCoords(lat, lng);
+    }
+    const sLat = String(lat ?? '').trim().replace(',', '.');
+    const sLng = String(lng ?? '').trim().replace(',', '.');
+    if (!sLat || !sLng) return null;
+    const nLat = parseFloat(sLat);
+    const nLng = parseFloat(sLng);
+    if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) return null;
+    if (nLat < -90 || nLat > 90 || nLng < -180 || nLng > 180) return null;
+    if (nLat === 0 && nLng === 0) return null;
+    return { lat: nLat, lng: nLng };
+}
+
+function _hashJitterOffset(seedStr, occurrenceIdx) {
+    const s = `${seedStr}#${occurrenceIdx}`;
+    let h1 = 2166136261;
+    let h2 = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) {
+        const ch = s.charCodeAt(i);
+        h1 ^= ch;
+        h1 = Math.imul(h1, 16777619);
+        h2 ^= (ch + i * 31);
+        h2 = Math.imul(h2, 16777619);
+    }
+    const dLat = (((h1 >>> 0) % 1000) / 1000 - 0.5) * 0.00018;
+    const dLng = (((h2 >>> 0) % 1000) / 1000 - 0.5) * 0.00018;
+    return { dLat, dLng };
+}
+
+function destroyLeafletMap() {
+    _mapInitGen++;
+    if (_mapAutoLocateTimer) {
+        clearTimeout(_mapAutoLocateTimer);
+        _mapAutoLocateTimer = null;
+    }
+    if (_mapSearchOpenTimer) {
+        clearTimeout(_mapSearchOpenTimer);
+        _mapSearchOpenTimer = null;
+    }
+    closeMapClusterSheet();
+    if (window.currentLeafletMap) {
+        try {
+            window.currentLeafletMap.remove();
+        } catch (err) {
+            console.warn('Error al limpiar mapa previo:', err);
+        }
+        window.currentLeafletMap = null;
+    }
+    window.userLocationMarker = null;
+    window._mapClusterGroup = null;
+    window._activeClusterLayer = null;
+    window._clusterSheetMarkers = [];
+    window._mapMarkerItems = [];
+}
+
 function _escapeMapHtml(val) {
     if (typeof window.escapeHtml === 'function') return window.escapeHtml(val);
     return String(val ?? '')
@@ -138,22 +201,17 @@ async function renderMapa(isBack = false) {
 }
 
 async function initLeafletMap() {
+    const container = document.getElementById('map-container');
+    if (!container) return;
+
     if (typeof L === 'undefined') {
-        document.getElementById('map-container').innerHTML = '<div class="p-8 text-center text-slate-400">Error: Leaflet no cargado.</div>';
+        container.innerHTML = '<div class="p-8 text-center text-slate-400">Error: Leaflet no cargado.</div>';
         return;
     }
 
-    if (window.currentLeafletMap) {
-        try {
-            window.currentLeafletMap.remove();
-        } catch (err) {
-            console.warn('Error al limpiar mapa previo:', err);
-        }
-        window.currentLeafletMap = null;
-    }
-    window._mapClusterGroup = null;
-    window._activeClusterLayer = null;
-    window._clusterSheetMarkers = [];
+    destroyLeafletMap();
+    const myGen = _mapInitGen;
+    _mapTileOfflineWarned = false;
 
     const map = L.map('map-container', { zoomControl: false }).setView([43.36, -5.85], 9);
     window.currentLeafletMap = map;
@@ -165,23 +223,60 @@ async function initLeafletMap() {
     }
 
     // Mapa base OpenStreetMap oficial (sin API key ni marcas de agua), suavizado por CSS
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    const tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
         attribution: '&copy; OpenStreetMap contributors'
-    }).addTo(map);
+    });
+    tileLayer.on('tileerror', () => {
+        if (_mapTileOfflineWarned || myGen !== _mapInitGen) return;
+        _mapTileOfflineWarned = true;
+        _mapToast('Sin conexión: algunos mapas pueden no cargarse');
+    });
+    tileLayer.addTo(map);
 
     try {
         if (window.injectClientModals) window.injectClientModals();
         if (window.injectPedidoModals) window.injectPedidoModals();
-        
+
         const clients = await dataManager.getClients();
+        if (myGen !== _mapInitGen || window.currentLeafletMap !== map) return;
+
         const orders = await dataManager.getOrders();
+        if (myGen !== _mapInitGen || window.currentLeafletMap !== map) return;
+
         const prospects = (typeof dataManager.getProspects === 'function')
             ? await dataManager.getProspects()
             : [];
+        if (myGen !== _mapInitGen || window.currentLeafletMap !== map) return;
+
         const now = new Date();
         const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
         const year = todayLocal.getFullYear();
+
+        // Indexar pedidos del año actual por cliente (O(n+m))
+        const ordersByCode = new Map();
+        const ordersByNameNoCode = new Map();
+        const ordersByNameAll = new Map();
+        (Array.isArray(orders) ? orders : []).forEach(o => {
+            if (!o) return;
+            const orderYear = (o.year !== undefined && o.year !== null && o.year !== '')
+                ? Number(o.year)
+                : (typeof getYearFromDate === 'function' ? getYearFromDate(o.dateISO || o.date) : null);
+            if (orderYear !== Number(year)) return;
+            const oCode = (o.clientCode !== undefined && o.clientCode !== null) ? String(o.clientCode).trim() : '';
+            const oName = _normMapSearch(o.shop || o["Cliente"] || '');
+            if (oCode) {
+                if (!ordersByCode.has(oCode)) ordersByCode.set(oCode, []);
+                ordersByCode.get(oCode).push(o);
+            } else if (oName) {
+                if (!ordersByNameNoCode.has(oName)) ordersByNameNoCode.set(oName, []);
+                ordersByNameNoCode.get(oName).push(o);
+            }
+            if (oName) {
+                if (!ordersByNameAll.has(oName)) ordersByNameAll.set(oName, []);
+                ordersByNameAll.get(oName).push(o);
+            }
+        });
 
         const markers = L.markerClusterGroup({
             spiderfyOnMaxZoom: false,
@@ -197,7 +292,10 @@ async function initLeafletMap() {
             openMapClusterSheet(a.layer);
         });
         map.on('click', closeMapClusterSheet);
-        map.on('zoomend', updateMapMarkerRadii);
+        map.on('zoomend', () => {
+            closeMapClusterSheet();
+            updateMapMarkerRadii();
+        });
 
         const seenCoords = new Map();
         let countActive = 0;
@@ -205,29 +303,34 @@ async function initLeafletMap() {
         let countNone = 0;
         let countProspect = 0;
 
-        clients.forEach(c => {
-            if (!c.lat || !c.lng) return;
-            let lat = parseFloat(String(c.lat).replace(',', '.'));
-            let lng = parseFloat(String(c.lng).replace(',', '.'));
-            if (isNaN(lat) || isNaN(lng)) return;
+        (Array.isArray(clients) ? clients : []).forEach(c => {
+            if (!c) return;
+            const validCoords = _parseMapValidCoords(c.lat, c.lng);
+            if (!validCoords) return;
+            let { lat, lng } = validCoords;
 
             const coordKey = `${lat.toFixed(6)},${lng.toFixed(6)}`;
             if (seenCoords.has(coordKey)) {
                 const count = seenCoords.get(coordKey);
                 seenCoords.set(coordKey, count + 1);
-                lat += (Math.random() - 0.5) * 0.00016; 
-                lng += (Math.random() - 0.5) * 0.00016;
+                const offset = _hashJitterOffset(c.code || c.name || coordKey, count);
+                lat += offset.dLat;
+                lng += offset.dLng;
             } else {
                 seenCoords.set(coordKey, 1);
             }
 
-            const cOrders = orders.filter(o => {
-                if (!dataManager.isOrderForClient(o, c)) return false;
-                const orderYear = (o.year !== undefined && o.year !== null && o.year !== '')
-                    ? Number(o.year)
-                    : (typeof getYearFromDate === 'function' ? getYearFromDate(o.dateISO || o.date) : null);
-                return orderYear === Number(year);
-            });
+            const cCode = (c.code !== undefined && c.code !== null) ? String(c.code).trim() : '';
+            const cName = _normMapSearch(c.name || '');
+            let cOrders;
+            if (cCode) {
+                const byCode = ordersByCode.get(cCode) || [];
+                const byName = cName ? (ordersByNameNoCode.get(cName) || []) : [];
+                cOrders = byName.length > 0 ? byCode.concat(byName) : byCode;
+            } else {
+                cOrders = cName ? (ordersByNameAll.get(cName) || []) : [];
+            }
+
             let daysAgo = null;
             let statusKey = 'none';
             let color = '#3b82f6';
@@ -301,7 +404,7 @@ async function initLeafletMap() {
                     <div class="popup-corp-grid app-corp-row">
                         ${window.renderCorpActionBtn({
                             type: 'maps',
-                            onclick: `window.open('https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}', '_blank')`,
+                            onclick: `window.open('https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(validCoords.lat)},${encodeURIComponent(validCoords.lng)}', '_blank', 'noopener,noreferrer')`,
                             label: 'Cómo llegar',
                             compact: true,
                             stopPropagation: true
@@ -363,17 +466,17 @@ async function initLeafletMap() {
 
         (Array.isArray(prospects) ? prospects : []).forEach(p => {
             if (!p || p.status === 'descartado') return;
-            if (!p.lat || !p.lng) return;
-            let lat = parseFloat(String(p.lat).replace(',', '.'));
-            let lng = parseFloat(String(p.lng).replace(',', '.'));
-            if (isNaN(lat) || isNaN(lng)) return;
+            const validCoords = _parseMapValidCoords(p.lat, p.lng);
+            if (!validCoords) return;
+            let { lat, lng } = validCoords;
 
             const coordKey = `${lat.toFixed(6)},${lng.toFixed(6)}`;
             if (seenCoords.has(coordKey)) {
                 const count = seenCoords.get(coordKey);
                 seenCoords.set(coordKey, count + 1);
-                lat += (Math.random() - 0.5) * 0.00016;
-                lng += (Math.random() - 0.5) * 0.00016;
+                const offset = _hashJitterOffset('p:' + (p.id || p.name || coordKey), count);
+                lat += offset.dLat;
+                lng += offset.dLng;
             } else {
                 seenCoords.set(coordKey, 1);
             }
@@ -426,7 +529,7 @@ async function initLeafletMap() {
                     <div class="popup-corp-grid app-corp-row" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
                         ${window.renderCorpActionBtn({
                             type: 'maps',
-                            onclick: `window.open('https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}', '_blank')`,
+                            onclick: `window.open('https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(validCoords.lat)},${encodeURIComponent(validCoords.lng)}', '_blank', 'noopener,noreferrer')`,
                             label: 'Cómo llegar',
                             compact: true,
                             stopPropagation: true
@@ -468,9 +571,27 @@ async function initLeafletMap() {
         applyMapStatusFilter();
 
         // Auto-localizar al inicio
-        setTimeout(() => centerMapOnUser(false), 500);
+        _mapAutoLocateTimer = setTimeout(() => {
+            _mapAutoLocateTimer = null;
+            if (myGen !== _mapInitGen || window.currentLeafletMap !== map) return;
+            centerMapOnUser(false);
+        }, 500);
 
-    } catch (e) { console.error("Error en mapa", e); }
+    } catch (e) {
+        console.error("Error en mapa", e);
+        if (myGen !== _mapInitGen) return;
+        const errOverlay = document.createElement('div');
+        errOverlay.className = 'p-6 text-center';
+        errOverlay.style.cssText = 'position:absolute;inset:0;z-index:500;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(15,23,42,0.72);color:#fff;padding:24px;';
+        errOverlay.innerHTML = `
+            <span class="material-icons-round" style="font-size:36px;color:#fca5a5;">error_outline</span>
+            <div style="font-weight:700;font-size:15px;">Error al cargar los puntos del mapa</div>
+            <div style="font-size:13px;opacity:0.9;">${_escapeMapHtml((e && e.message) || 'Reintenta en unos segundos.')}</div>
+            <button type="button" onclick="initLeafletMap()" style="min-height:44px;padding:0 18px;border-radius:12px;border:none;background:#0284c7;color:#fff;font-weight:700;cursor:pointer;">Reintentar</button>
+        `;
+        const cEl = document.getElementById('map-container');
+        if (cEl) cEl.appendChild(errOverlay);
+    }
 }
 
 function applyMapStatusFilter() {
@@ -635,12 +756,6 @@ function updateUserMarker(lat, lng) {
                 <div style="position: absolute; width: 100%; height: 100%; background: #fbbf24; border: 2.5px solid white; border-radius: 50%; box-shadow: 0 2px 10px rgba(0,0,0,0.35); z-index: 2;"></div>
                 <div style="position: absolute; width: 100%; height: 100%; background: #fbbf24; border-radius: 50%; opacity: 0.65; animation: goldPulse 2s infinite ease-out; z-index: 1;"></div>
             </div>
-            <style>
-                @keyframes goldPulse {
-                    0% { transform: scale(1); opacity: 0.65; }
-                    100% { transform: scale(3.2); opacity: 0; }
-                }
-            </style>
         `,
         iconSize: [20, 20],
         iconAnchor: [10, 10]
@@ -682,14 +797,18 @@ async function searchLocation() {
                 setMapStatusFilter('all');
             }
             window.currentLeafletMap.flyTo([m.lat, m.lng], 16, { animate: true, duration: 0.7 });
-            setTimeout(() => {
+            if (_mapSearchOpenTimer) clearTimeout(_mapSearchOpenTimer);
+            const activeGen = _mapInitGen;
+            _mapSearchOpenTimer = setTimeout(() => {
+                _mapSearchOpenTimer = null;
+                if (activeGen !== _mapInitGen || !window.currentLeafletMap) return;
                 if (window._mapClusterGroup && typeof window._mapClusterGroup.zoomToShowLayer === 'function') {
                     window._mapClusterGroup.zoomToShowLayer(m.marker, () => m.marker.openPopup());
                 } else {
                     m.marker.openPopup();
                 }
             }, 450);
-            showToast(`📍 ${m.name}`);
+            _mapToast(`📍 ${m.name}`);
             return;
         }
 
@@ -705,20 +824,40 @@ async function searchLocation() {
                 animate: true,
                 duration: 0.7
             });
-            showToast(`📍 Mostrando ${localMatches.length} resultados en "${query.toUpperCase()}"`);
+            _mapToast(`📍 Mostrando ${localMatches.length} resultados en "${query.toUpperCase()}"`);
             return;
         }
     }
 
     // 2. Respaldo online con Nominatim si no hay coincidencias locales
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
     try {
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}`);
+        const res = await fetch(
+            `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}`,
+            controller ? { signal: controller.signal } : undefined
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-        if (data.length > 0 && window.currentLeafletMap) {
-            const { lat, lon } = data[0];
-            window.currentLeafletMap.flyTo([lat, lon], 14);
-        } else alert("No se encontró la ubicación");
-    } catch (e) { alert("Error en el buscador (sin conexión)"); }
+        if (Array.isArray(data) && data.length > 0 && window.currentLeafletMap) {
+            const coords = _parseMapValidCoords(data[0].lat, data[0].lon);
+            if (coords) {
+                window.currentLeafletMap.flyTo([coords.lat, coords.lng], 14);
+            } else {
+                alert("Ubicación sin coordenadas válidas");
+            }
+        } else {
+            alert("No se encontró la ubicación");
+        }
+    } catch (e) {
+        if (e && e.name === 'AbortError') {
+            alert("La búsqueda tardó demasiado. Comprueba tu conexión.");
+        } else {
+            alert("Error en el buscador (sin conexión)");
+        }
+    } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+    }
 }
 
 function clearMapSearch() {
@@ -760,7 +899,7 @@ function centerMapOnUser(doFly = true) {
     );
 }
 
-function showToast(message) {
+function _mapToast(message) {
     let toast = document.querySelector('.map-toast');
     if (!toast) {
         toast = document.createElement('div');
@@ -769,7 +908,11 @@ function showToast(message) {
     }
     toast.textContent = message;
     toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 3000);
+    if (_mapToastTimer) clearTimeout(_mapToastTimer);
+    _mapToastTimer = setTimeout(() => {
+        _mapToastTimer = null;
+        toast.classList.remove('show');
+    }, 3000);
 }
 
 function zoomIn() {
@@ -782,6 +925,8 @@ function zoomOut() {
 
 // Globales
 window.renderMapa = renderMapa;
+window.initLeafletMap = initLeafletMap;
+window.destroyLeafletMap = destroyLeafletMap;
 window.searchLocation = searchLocation;
 window.clearMapSearch = clearMapSearch;
 window.toggleMapClearBtn = toggleMapClearBtn;
@@ -792,6 +937,6 @@ window.focusMapClusterBounds = focusMapClusterBounds;
 window.selectMapClusterClient = selectMapClusterClient;
 window.zoomIn = zoomIn;
 window.zoomOut = zoomOut;
-window.showToast = showToast;
+window.showMapToast = _mapToast;
 
 
