@@ -170,6 +170,8 @@
     letter-spacing: -0.3px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    text-align: center;
+    width: 100%;
 }
 
 .province-card .province-orders {
@@ -255,6 +257,8 @@
     margin: 0;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    text-align: center;
+    width: 100%;
 }
 
 .metric-card .unit {
