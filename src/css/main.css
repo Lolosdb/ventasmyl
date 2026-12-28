@@ -1427,6 +1427,8 @@ body.no-scroll {
     box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
     transition: border-color 0.2s ease, box-shadow 0.2s ease;
     margin-bottom: 12px;
+    scroll-margin-top: 12px;
+    scroll-margin-bottom: 24px;
 }
 
 .pro-search-bar:focus-within {
@@ -1454,6 +1456,7 @@ body.no-scroll {
     font-size: 16px;
     font-weight: 600;
     color: #0f172a;
+    caret-color: #0284c7;
     padding: 10px 4px;
 }
 
@@ -1787,6 +1790,7 @@ body.dark-mode .pro-search-icon {
 
 body.dark-mode .pro-search-input {
     color: #f8fafc;
+    caret-color: #38bdf8;
 }
 
 body.dark-mode .pro-search-input::placeholder {
@@ -1841,5 +1845,14 @@ body.dark-mode .header {
 body.dark-mode .bottom-nav {
     background-color: #1e293b !important;
     border-top: 1px solid #334155 !important;
+}
+
+/* --- TECLADO MÓVIL ABIERTO: OCULTAR BARRA INFERIOR Y DEJAR VISIBLE LA BÚSQUEDA --- */
+body.keyboard-open .bottom-nav {
+    display: none !important;
+}
+
+body.keyboard-open #app {
+    padding-bottom: 20px !important;
 }
 

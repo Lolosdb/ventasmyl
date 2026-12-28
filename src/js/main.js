@@ -467,4 +467,148 @@ function autoShrinkText(element, minFontSize = 8) {
 
 window.autoShrinkText = autoShrinkText;
 
+/**
+ * Gestión global de teclado móvil para que las cajas de búsqueda (y cualquier campo
+ * de texto) queden siempre visibles por encima del teclado y sin que las tape la
+ * barra de navegación inferior.
+ */
+(function initGlobalMobileKeyboardFix() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    const NON_TEXT_INPUT_TYPES = new Set([
+        'checkbox', 'radio', 'button', 'submit', 'reset',
+        'file', 'hidden', 'range', 'color', 'date',
+        'time', 'month', 'week', 'datetime-local', 'image'
+    ]);
+
+    let baselineHeight = Math.max(
+        window.innerHeight || 0,
+        window.visualViewport ? window.visualViewport.height : 0
+    );
+    let blurTimer = null;
+    let scrollTimer1 = null;
+    let scrollTimer2 = null;
+
+    function isEditableTextField(el) {
+        if (!el || el.disabled || el.readOnly) return false;
+        const tag = el.tagName;
+        if (tag === 'TEXTAREA') return true;
+        if (tag !== 'INPUT') return false;
+        const type = String(el.type || 'text').toLowerCase();
+        return !NON_TEXT_INPUT_TYPES.has(type);
+    }
+
+    function isSearchField(el) {
+        if (!el) return false;
+        return Boolean(
+            (el.classList && el.classList.contains('pro-search-input')) ||
+            (typeof el.closest === 'function' && el.closest('.pro-search-bar'))
+        );
+    }
+
+    function ensureSearchVisible(el, behavior = 'smooth', onlyIfHidden = false) {
+        if (!el || !document.body.contains(el)) return;
+        const bar = (typeof el.closest === 'function' && el.closest('.pro-search-bar')) || el;
+        const inModal = typeof bar.closest === 'function' && Boolean(bar.closest('.modal-overlay.open, .modal-body, .modal-content'));
+        if (inModal) {
+            try { bar.scrollIntoView({ behavior, block: 'nearest' }); } catch (_) {}
+            return;
+        }
+
+        const app = document.getElementById('app');
+        if (!app || !app.contains(bar)) {
+            try { bar.scrollIntoView({ behavior, block: 'start' }); } catch (_) {}
+            return;
+        }
+
+        const header = document.querySelector('.header, header');
+        const headerBottom = header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
+        const vvHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+        const desiredTop = headerBottom + 10;
+        const barRect = bar.getBoundingClientRect();
+
+        if (onlyIfHidden && barRect.top >= headerBottom + 2 && barRect.bottom <= vvHeight - 8) {
+            return;
+        }
+
+        // En pantallas con toolbar arriba (Clientes, Posibles...), subimos la caja justo bajo la cabecera
+        // para que siempre se vea lo escrito y también los resultados debajo.
+        const delta = barRect.top - desiredTop;
+        if (Math.abs(delta) > 4) {
+            const targetTop = Math.max(0, app.scrollTop + delta);
+            try {
+                app.scrollTo({ top: targetTop, behavior });
+            } catch (_) {
+                app.scrollTop = targetTop;
+            }
+        }
+    }
+
+    function setKeyboardOpen(open) {
+        document.body.classList.toggle('keyboard-open', Boolean(open));
+    }
+
+    function clearScrollTimers() {
+        if (scrollTimer1) { clearTimeout(scrollTimer1); scrollTimer1 = null; }
+        if (scrollTimer2) { clearTimeout(scrollTimer2); scrollTimer2 = null; }
+    }
+
+    document.addEventListener('focusin', (e) => {
+        const target = e.target;
+        if (!isEditableTextField(target)) return;
+        if (blurTimer) { clearTimeout(blurTimer); blurTimer = null; }
+        setKeyboardOpen(true);
+
+        if (isSearchField(target)) {
+            clearScrollTimers();
+            // Dos pasadas para acompañar la animación de subida del teclado en Android/iOS
+            scrollTimer1 = setTimeout(() => {
+                if (document.activeElement === target) ensureSearchVisible(target, 'smooth', false);
+            }, 160);
+            scrollTimer2 = setTimeout(() => {
+                if (document.activeElement === target) ensureSearchVisible(target, 'smooth', true);
+            }, 380);
+        }
+    }, true);
+
+    document.addEventListener('focusout', () => {
+        if (blurTimer) clearTimeout(blurTimer);
+        blurTimer = setTimeout(() => {
+            blurTimer = null;
+            if (!isEditableTextField(document.activeElement)) {
+                clearScrollTimers();
+                setKeyboardOpen(false);
+            }
+        }, 120);
+    }, true);
+
+    document.addEventListener('input', (e) => {
+        const target = e.target;
+        if (!isSearchField(target)) return;
+        setKeyboardOpen(true);
+        ensureSearchVisible(target, 'auto', true);
+    }, true);
+
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', () => {
+            const vvH = window.visualViewport.height;
+            const active = document.activeElement;
+            if (!isEditableTextField(active) && vvH > baselineHeight) {
+                baselineHeight = vvH;
+            }
+            const kbLikelyOpen = vvH < (baselineHeight - 90);
+            if (!kbLikelyOpen) {
+                // El usuario cerró el teclado con la flecha inferior sin quitar foco
+                setKeyboardOpen(false);
+            } else if (isEditableTextField(active)) {
+                setKeyboardOpen(true);
+                if (isSearchField(active)) {
+                    ensureSearchVisible(active, 'auto', false);
+                }
+            }
+        });
+    }
+})();
+
+
 

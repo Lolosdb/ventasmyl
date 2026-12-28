@@ -124,6 +124,7 @@ async function renderAjustes(isBack = false) {
 
     const orders = await dataManager.getOrders();
     const clients = await dataManager.getClients();
+    const importedHistCount = orders.filter(o => o && o.importBatch === 'historico_2022_2025').length;
     const visitNotes = typeof dataManager.getVisitNotes === 'function' ? await dataManager.getVisitNotes() : [];
     const pendingClientOps = typeof dataManager.getPendingClientOps === 'function' ? await dataManager.getPendingClientOps() : [];
     const pendingClientCount = Array.isArray(pendingClientOps) ? pendingClientOps.length : 0;
@@ -257,6 +258,36 @@ async function renderAjustes(isBack = false) {
                 <span>Importar Excel de Clientes</span>
             </button>
             <input type="file" id="clientImportInput" accept=".xlsx, .xls" style="display: none;" onchange="handleClientImport(this)">
+        </section>
+    `;
+
+    // 2C. HISTÓRICO DE PEDIDOS (2022-2025) - AÑADIR SIN SOBRESCRIBIR
+    contentHtml += `
+        <section class="sys-pro-card sys-card-clients">
+            <div class="sys-card-head">
+                <div class="sys-card-head-left">
+                    <div class="sys-icon-box sys-icon-clients">
+                        <span class="material-icons-round">history_edu</span>
+                    </div>
+                    <div>
+                        <h3 class="sys-card-title">Histórico 2022–2025 (JSON)</h3>
+                        <p class="sys-card-subtitle">Añade pedidos antiguos sin borrar tus datos actuales</p>
+                    </div>
+                </div>
+                ${importedHistCount > 0 ? `<span class="sys-clients-pending-badge" style="background:#dcfce7;color:#166534;border-color:#bbf7d0;">${importedHistCount.toLocaleString('de-DE')} imp.</span>` : ''}
+            </div>
+
+            <button type="button" class="sys-btn-primary" style="width:100%;" onclick="document.getElementById('historicoJsonInput').click()">
+                <span class="material-icons-round">upload_file</span>
+                <span>Importar Histórico (JSON)</span>
+            </button>
+            <input type="file" id="historicoJsonInput" accept=".json,application/json" style="display:none;" onchange="handleHistoricoJsonImport(this)">
+
+            ${importedHistCount > 0 ? `
+            <button type="button" class="sys-btn-secondary" style="width:100%;margin-top:8px;color:#b91c1c;border-color:#fecaca;background:#fef2f2;" onclick="handleRemoveImportedHistorico()">
+                <span class="material-icons-round">delete_sweep</span>
+                <span>Quitar histórico importado (${importedHistCount.toLocaleString('de-DE')})</span>
+            </button>` : ''}
         </section>
     `;
 
@@ -988,6 +1019,111 @@ async function handleExcelImport(input) {
         alert("Error al importar: " + (e.message || e));
     } finally {
         input.value = '';
+    }
+}
+
+async function handleHistoricoJsonImport(input) {
+    if (!input || !input.files || input.files.length === 0) return;
+    try {
+        const file = input.files[0];
+        const rawText = await file.text();
+        const parsed = JSON.parse(rawText);
+        const incoming = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.orders) ? parsed.orders : null);
+        if (!incoming || incoming.length === 0) {
+            alert("El archivo JSON no contiene una lista válida de pedidos.");
+            return;
+        }
+
+        const existingOrders = await dataManager.getOrders();
+        const existingIds = new Set(existingOrders.map(o => String(o.id)));
+
+        const toAdd = [];
+        const statsByYear = {};
+        let skippedDup = 0;
+        let skippedInvalid = 0;
+
+        incoming.forEach(o => {
+            if (!o || !o.id || !o.date || !(Number(o.amount) > 0)) {
+                skippedInvalid++;
+                return;
+            }
+            const idStr = String(o.id).trim();
+            if (existingIds.has(idStr)) {
+                skippedDup++;
+                return;
+            }
+            existingIds.add(idStr);
+            const yearNum = Number(o.year) || parseInt(String(o.date).slice(0, 4), 10) || 0;
+            const amountNum = Math.round(Number(o.amount));
+            const cleanOrder = {
+                ...o,
+                id: idStr,
+                displayId: String(o.displayId || idStr.split('-').pop()),
+                year: yearNum,
+                amount: amountNum,
+                dateISO: o.dateISO || `${o.date}T12:00:00.000Z`,
+                importBatch: o.importBatch || 'historico_2022_2025'
+            };
+            toAdd.push(cleanOrder);
+            if (!statsByYear[yearNum]) statsByYear[yearNum] = { count: 0, sum: 0 };
+            statsByYear[yearNum].count++;
+            statsByYear[yearNum].sum += amountNum;
+        });
+
+        if (toAdd.length === 0) {
+            alert(`No hay pedidos nuevos para importar.\n\n• Duplicados omitidos: ${skippedDup}\n• Inválidos omitidos: ${skippedInvalid}`);
+            return;
+        }
+
+        const lines = Object.keys(statsByYear)
+            .sort((a, b) => Number(a) - Number(b))
+            .map(y => `• ${y}: ${statsByYear[y].count.toLocaleString('de-DE')} ped. · ${statsByYear[y].sum.toLocaleString('de-DE')} €`);
+
+        const confirmMsg =
+            `Se van a AÑADIR ${toAdd.length.toLocaleString('de-DE')} pedidos históricos:\n\n` +
+            lines.join('\n') +
+            `\n\n• Duplicados omitidos: ${skippedDup}` +
+            (skippedInvalid > 0 ? `\n• Inválidos omitidos: ${skippedInvalid}` : '') +
+            `\n\nNO se borrarán ni modificarán tus pedidos de 2026, clientes ni backups.\n¿Confirmar importación?`;
+
+        if (!confirm(confirmMsg)) return;
+
+        await dataManager.db.bulkPut('orders', toAdd);
+        if (typeof window._totalesDrilldownCache !== 'undefined') window._totalesDrilldownCache = null;
+
+        alert(`Histórico importado correctamente.\n\nSe añadieron ${toAdd.length.toLocaleString('de-DE')} pedidos.\nPuedes comprobarlos ya en la ficha de cada cliente y en Pedidos.`);
+        await renderAjustes(true);
+    } catch (e) {
+        console.error('Error importando histórico JSON:', e);
+        alert("Error al importar el archivo JSON: " + (e && e.message ? e.message : e));
+    } finally {
+        input.value = '';
+    }
+}
+
+async function handleRemoveImportedHistorico() {
+    try {
+        const allOrders = await dataManager.getOrders();
+        const batchOrders = allOrders.filter(o => o && o.importBatch === 'historico_2022_2025');
+        if (batchOrders.length === 0) {
+            alert("No hay pedidos del histórico importado para quitar.");
+            return;
+        }
+        const ok = confirm(
+            `Se eliminarán únicamente los ${batchOrders.length.toLocaleString('de-DE')} pedidos importados del histórico 2022–2025.\n\n` +
+            `NO se tocarán tus pedidos de 2026 ni ningún pedido creado manualmente.\n¿Confirmar?`
+        );
+        if (!ok) return;
+
+        const remaining = allOrders.filter(o => !(o && o.importBatch === 'historico_2022_2025'));
+        await dataManager.db.replaceStore('orders', remaining);
+        if (typeof window._totalesDrilldownCache !== 'undefined') window._totalesDrilldownCache = null;
+
+        alert(`Se quitaron ${batchOrders.length.toLocaleString('de-DE')} pedidos del histórico importado.`);
+        await renderAjustes(true);
+    } catch (e) {
+        console.error('Error quitando histórico:', e);
+        alert("Error al quitar el histórico: " + (e && e.message ? e.message : e));
     }
 }
 
