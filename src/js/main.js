@@ -189,6 +189,11 @@ window.addEventListener('popstate', () => {
         return;
     }
 
+    if (window.currentView === 'diagnostico') {
+        if (typeof renderTotales === 'function') renderTotales(true);
+        return;
+    }
+
     if (window.currentView !== 'dash') {
         if (window.currentView === 'mapa' && typeof window.destroyLeafletMap === 'function') {
             window.destroyLeafletMap();

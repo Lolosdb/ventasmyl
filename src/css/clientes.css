@@ -2076,6 +2076,78 @@ body.dark-mode .pro-zone-btn.is-active {
     padding-bottom: 2px;
 }
 
+/* Bloques de años anteriores en el historial de pedidos */
+.cd-history-year-block {
+    border-radius: 11px;
+    border: 1px solid #e2e8f0;
+    padding: 0 9px 2px;
+    margin-top: 7px;
+    overflow: hidden;
+}
+
+.cd-history-year-block:first-child {
+    margin-top: 2px;
+}
+
+.cd-history-year-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 0 4px;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.cd-history-year-label {
+    font-size: 11px;
+    font-weight: 900;
+    letter-spacing: 0.3px;
+    font-variant-numeric: tabular-nums;
+}
+
+.cd-history-year-meta {
+    font-size: 10.5px;
+    font-weight: 700;
+    opacity: 0.85;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.cd-history-year-block .cd-history-row {
+    border-bottom-color: rgba(15, 23, 42, 0.06);
+    padding: 6px 0;
+}
+
+.cd-history-year-block .cd-history-row:last-child {
+    border-bottom: none;
+    padding-bottom: 5px;
+}
+
+/* Paleta suave rotativa por año (year % 6): 2022=0, 2023=1, 2024=2, 2025=3, 2026=4, 2027=5 */
+.cd-history-year-block.is-tone-0 { background: #eef2ff; border-color: #c7d2fe; }
+.cd-history-year-block.is-tone-0 .cd-history-year-label,
+.cd-history-year-block.is-tone-0 .cd-history-year-meta { color: #3730a3; }
+
+.cd-history-year-block.is-tone-1 { background: #f5f3ff; border-color: #ddd6fe; }
+.cd-history-year-block.is-tone-1 .cd-history-year-label,
+.cd-history-year-block.is-tone-1 .cd-history-year-meta { color: #5b21b6; }
+
+.cd-history-year-block.is-tone-2 { background: #fffbeb; border-color: #fde68a; }
+.cd-history-year-block.is-tone-2 .cd-history-year-label,
+.cd-history-year-block.is-tone-2 .cd-history-year-meta { color: #92400e; }
+
+.cd-history-year-block.is-tone-3 { background: #f0f9ff; border-color: #bae6fd; }
+.cd-history-year-block.is-tone-3 .cd-history-year-label,
+.cd-history-year-block.is-tone-3 .cd-history-year-meta { color: #075985; }
+
+.cd-history-year-block.is-tone-4 { background: #f0fdfa; border-color: #99f6e4; }
+.cd-history-year-block.is-tone-4 .cd-history-year-label,
+.cd-history-year-block.is-tone-4 .cd-history-year-meta { color: #115e59; }
+
+.cd-history-year-block.is-tone-5 { background: #fff1f2; border-color: #fecdd3; }
+.cd-history-year-block.is-tone-5 .cd-history-year-label,
+.cd-history-year-block.is-tone-5 .cd-history-year-meta { color: #9f1239; }
+
 .cd-history-left {
     display: flex;
     align-items: baseline;
@@ -2639,6 +2711,35 @@ body.dark-mode .cd-notes-toolbar,
 body.dark-mode .pro-section-head {
     border-color: #334155;
 }
+
+body.dark-mode .cd-history-year-header,
+body.dark-mode .cd-history-year-block .cd-history-row {
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+body.dark-mode .cd-history-year-block.is-tone-0 { background: rgba(79, 70, 229, 0.14); border-color: rgba(129, 140, 248, 0.35); }
+body.dark-mode .cd-history-year-block.is-tone-0 .cd-history-year-label,
+body.dark-mode .cd-history-year-block.is-tone-0 .cd-history-year-meta { color: #c7d2fe; }
+
+body.dark-mode .cd-history-year-block.is-tone-1 { background: rgba(124, 58, 237, 0.14); border-color: rgba(167, 139, 250, 0.35); }
+body.dark-mode .cd-history-year-block.is-tone-1 .cd-history-year-label,
+body.dark-mode .cd-history-year-block.is-tone-1 .cd-history-year-meta { color: #ddd6fe; }
+
+body.dark-mode .cd-history-year-block.is-tone-2 { background: rgba(217, 119, 6, 0.14); border-color: rgba(251, 191, 36, 0.32); }
+body.dark-mode .cd-history-year-block.is-tone-2 .cd-history-year-label,
+body.dark-mode .cd-history-year-block.is-tone-2 .cd-history-year-meta { color: #fde68a; }
+
+body.dark-mode .cd-history-year-block.is-tone-3 { background: rgba(2, 132, 199, 0.14); border-color: rgba(56, 189, 248, 0.32); }
+body.dark-mode .cd-history-year-block.is-tone-3 .cd-history-year-label,
+body.dark-mode .cd-history-year-block.is-tone-3 .cd-history-year-meta { color: #bae6fd; }
+
+body.dark-mode .cd-history-year-block.is-tone-4 { background: rgba(13, 148, 136, 0.14); border-color: rgba(45, 212, 191, 0.32); }
+body.dark-mode .cd-history-year-block.is-tone-4 .cd-history-year-label,
+body.dark-mode .cd-history-year-block.is-tone-4 .cd-history-year-meta { color: #99f6e4; }
+
+body.dark-mode .cd-history-year-block.is-tone-5 { background: rgba(225, 29, 72, 0.14); border-color: rgba(251, 113, 133, 0.32); }
+body.dark-mode .cd-history-year-block.is-tone-5 .cd-history-year-label,
+body.dark-mode .cd-history-year-block.is-tone-5 .cd-history-year-meta { color: #fecdd3; }
 
 body.dark-mode .cd-pinned-note-bar {
     background: rgba(245, 158, 11, 0.14);

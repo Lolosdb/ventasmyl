@@ -520,7 +520,7 @@ async function openClientDetailModal(clientCode) {
     if (clientOrders.length === 0) {
         historyHtml = '<p class="cd-empty-history">Sin pedidos registrados todavía</p>';
     } else {
-        historyHtml = clientOrders.map(o => {
+        const renderOrderRow = (o) => {
             let statusLabel = 'ALMACÉN';
             let statusClass = 'status-almacen';
             if (o.facturadoTodo) {
@@ -542,6 +542,37 @@ async function openClientDetailModal(clientCode) {
                         <span class="cd-history-amount">${formattedAmount}</span>
                     </div>
                     <span class="history-badge cd-history-badge ${statusClass}">${statusLabel}</span>
+                </div>
+            `;
+        };
+
+        // Agrupar por año manteniendo el orden descendente (el año en curso va sin colorear)
+        const yearGroups = [];
+        clientOrders.forEach(o => {
+            const yr = _getClientOrderYear(o) || 0;
+            const lastGroup = yearGroups[yearGroups.length - 1];
+            if (!lastGroup || lastGroup.year !== yr) {
+                yearGroups.push({ year: yr, orders: [o], total: parseFloat(o.amount) || 0 });
+            } else {
+                lastGroup.orders.push(o);
+                lastGroup.total += parseFloat(o.amount) || 0;
+            }
+        });
+
+        historyHtml = yearGroups.map(group => {
+            const rowsHtml = group.orders.map(renderOrderRow).join('');
+            if (!group.year || group.year >= currentYear) {
+                return rowsHtml;
+            }
+            const toneIdx = ((group.year % 6) + 6) % 6;
+            const groupTotalStr = Math.round(group.total).toLocaleString('de-DE') + ' €';
+            return `
+                <div class="cd-history-year-block is-tone-${toneIdx}">
+                    <div class="cd-history-year-header">
+                        <span class="cd-history-year-label">${group.year}</span>
+                        <span class="cd-history-year-meta">${group.orders.length} ped. · ${groupTotalStr}</span>
+                    </div>
+                    ${rowsHtml}
                 </div>
             `;
         }).join('');

@@ -359,7 +359,13 @@ async function _computeTotalesSnapshot() {
 async function renderTotales(isBack = false) {
     if (typeof updateHistoryState === 'function') updateHistoryState('totales', isBack);
     const app = document.getElementById('app');
-    const headerHtml = getCommonHeaderHtml('Totales');
+    const informeBtnHtml = `
+        <button type="button" class="totales-diag-header-btn" onclick="renderDiagnostico()" aria-label="Abrir informe anual">
+            <span class="material-icons-round">insights</span>
+            <span>Informe</span>
+        </button>
+    `;
+    const headerHtml = getCommonHeaderHtml('Totales', { extraAction: informeBtnHtml });
 
     const snap = await _computeTotalesSnapshot();
     const {
