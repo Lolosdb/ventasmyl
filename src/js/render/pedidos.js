@@ -772,11 +772,11 @@ function updateOrderModalSubtitle() {
     const idVal = (document.getElementById('orderId')?.value || '').trim();
     const clientVal = (document.getElementById('orderClient')?.value || '').trim();
     if (idVal && clientVal) {
-        subtitleEl.textContent = `Pedido #${idVal} · ${clientVal}`;
+        subtitleEl.textContent = `Pedido ${idVal} · ${clientVal}`;
     } else if (clientVal) {
         subtitleEl.textContent = clientVal;
     } else if (idVal) {
-        subtitleEl.textContent = `Pedido #${idVal}`;
+        subtitleEl.textContent = `Pedido ${idVal}`;
     } else {
         subtitleEl.textContent = 'Completa los datos del pedido';
     }
@@ -925,7 +925,7 @@ function renderOrderClientSuggestions(query) {
         const codeStr = String(c.code || '').trim();
         const nameStr = String(c.name || '').trim();
         const locStr = String(c.location || '').trim();
-        const metaParts = [codeStr ? `#${codeStr}` : '', locStr].filter(Boolean).join(' · ');
+        const metaParts = [codeStr ? `${codeStr}` : '', locStr].filter(Boolean).join(' · ');
         return `
             <button type="button"
                     class="order-client-option"
@@ -1209,7 +1209,7 @@ async function saveNewOrder() {
         const existingTarget = await dataManager.getOrderById(compositeId);
         if (existingTarget && (!originalId || originalId !== compositeId)) {
             const existingShop = existingTarget.shop || 'Sin cliente';
-            if (!confirm(`Ya existe el pedido #${displayId} (${year}) de "${existingShop}". ¿Deseas sobrescribirlo?`)) {
+            if (!confirm(`Ya existe el pedido ${displayId} (${year}) de "${existingShop}". ¿Deseas sobrescribirlo?`)) {
                 const idEl = document.getElementById('orderId');
                 if (idEl) idEl.focus();
                 return;

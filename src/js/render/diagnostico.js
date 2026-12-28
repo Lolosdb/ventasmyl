@@ -707,7 +707,7 @@ async function shareDiagnosticoReport() {
     const r = _diagLastReport;
     if (!r) return;
     const lines = [
-        `📊 INFORME COMERCIAL ${r.targetYear}`,
+        `📊 CÓMO VOY ${r.targetYear}`,
         `Periodo: 01/01/${r.targetYear} → ${r.cutoffFullStr}`,
         `Estado: ${r.statusLabel}`,
         '',
@@ -730,8 +730,9 @@ async function shareDiagnosticoReport() {
     const text = lines.join('\n');
 
     try {
+        const shareTitle = `Cómo voy ${r.targetYear}`;
         if (navigator.share) {
-            await navigator.share({ title: `Informe Comercial ${r.targetYear}`, text });
+            await navigator.share({ title: shareTitle, text });
             return;
         }
     } catch (_) {
@@ -799,7 +800,7 @@ function _buildDiagClientsListHtml(r, tab) {
             <${tag} class="diag-client-row ${clickable ? 'is-clickable' : ''}"${onclickAttr}>
                 <div class="diag-client-info">
                     <div class="diag-client-name">${_diagEsc(c.name)}</div>
-                    <div class="diag-client-sub">${_diagEsc(provLabel)}${c.code ? ` · #${_diagEsc(c.code)}` : ''}</div>
+                    <div class="diag-client-sub">${_diagEsc(provLabel)}${c.code ? ` · ${_diagEsc(c.code)}` : ''}</div>
                 </div>
                 <div class="diag-client-right">
                     <div class="diag-client-val ${amountClass}">${rightTop}</div>
@@ -822,7 +823,7 @@ async function renderDiagnostico(isBack = false) {
             <span class="material-icons-round">share</span>
         </button>
     `;
-    const headerHtml = getCommonHeaderHtml('Informe', {
+    const headerHtml = getCommonHeaderHtml('Cómo voy', {
         showBack: true,
         backFn: 'renderTotales(true)',
         extraAction: shareBtn

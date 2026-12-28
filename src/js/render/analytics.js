@@ -360,9 +360,9 @@ async function renderTotales(isBack = false) {
     if (typeof updateHistoryState === 'function') updateHistoryState('totales', isBack);
     const app = document.getElementById('app');
     const informeBtnHtml = `
-        <button type="button" class="totales-diag-header-btn" onclick="renderDiagnostico()" aria-label="Abrir informe anual">
+        <button type="button" class="totales-diag-header-btn" onclick="renderDiagnostico()" aria-label="Abrir Cómo voy">
             <span class="material-icons-round">insights</span>
-            <span>Informe</span>
+            <span>Cómo voy</span>
         </button>
     `;
     const headerHtml = getCommonHeaderHtml('Totales', { extraAction: informeBtnHtml });

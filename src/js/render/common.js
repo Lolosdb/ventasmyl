@@ -540,7 +540,7 @@ const MANUAL_SECTIONS = [
         items: [
             { label: 'Barra inferior fija', text: 'Tienes acceso directo en cualquier momento a tus 6 vistas principales: Dash, Pedidos, Totales, Clientes, Alertas y Mapa.' },
             { label: 'Menú Más Opciones (≡)', text: 'Arriba a la derecha abre el menú lateral con Cartera (Posibles Clientes), Análisis (Ventas Mensuales, Facturación Real, Comisiones, Ideas de Visita, Medias Mensuales, Ranking Clientes), Objetivos, Backups y este Manual.' },
-            { label: 'Búsqueda por voz y limpieza rápida', text: 'Los buscadores principales incluyen micrófono para dictar en español sin escribir y botón × para borrar la búsqueda al instante.' },
+            { label: 'Búsqueda por voz, teclado y limpieza rápida', text: 'Los buscadores principales incluyen micrófono para dictar en español sin escribir y botón × para borrar al instante. Al escribir en el móvil, la barra inferior se oculta y la caja de búsqueda se coloca automáticamente bajo la cabecera para que siempre veas lo que escribes.' },
             { label: 'Aviso de pendientes en cabecera', text: 'Si haces cambios en clientes sin cobertura, arriba aparece un icono de nube con el contador; al pulsar te lleva a Clientes para subirlos o se sincronizan solos al recuperar conexión.' }
         ]
     },
@@ -586,8 +586,9 @@ const MANUAL_SECTIONS = [
         intro: 'Revisa de un vistazo cómo va tu facturación acumulada del año actual y cuánto aporta cada zona geográfica.',
         items: [
             { label: 'Facturación Ventas Real', text: 'Tarjeta principal con el total facturado en el año en curso, cuánto te falta para alcanzar la siguiente meta (3%, 4% o 5%) y su barra de progreso.' },
-            { label: 'Desglose por provincias', text: 'Cuatro tarjetas claras con el importe y número de pedidos de Asturias, Cantabria, León y Galicia.' },
-            { label: 'Estadísticas Generales', text: 'Resume Clientes Nuevos, Clientes con Compra, Total Pedidos del año e Importe Medio Facturado.' }
+            { label: 'Desglose por provincias', text: 'Cuatro tarjetas claras con las cifras centradas del importe, porcentaje y número de pedidos de Asturias, Cantabria, León y Galicia (y Otras / Sin prov. si existiera).' },
+            { label: 'Estadísticas Generales', text: 'Resume con cifras centradas Clientes Nuevos, Clientes con Compra, Total Pedidos del año e Importe Medio Facturado. Pulsa las tarjetas para ver su desglose.' },
+            { label: 'Botón Cómo voy (diagnóstico anual)', text: 'Situado en la cabecera azul arriba entre Totales y el menú (≡). Compara tus ventas desde el 1 de enero hasta la fecha elegida (por defecto hoy, con atajos rápidos como Mes ant., 15 Abr, 30 Jun y 30 Sep) frente al mismo tramo exacto de años anteriores (2022–actual), con semáforo, proyección de cierre por estacionalidad, puntos de Qué va muy bien y Dónde mejorar, análisis por zonas (clientes, pedidos y ticket medio), gráfico Mes a Mes interactivo (toca un mes para ver su cifra exacta o despliega la tabla completa), salud comercial y pestañas de Clientes clave (Recuperar, Subidas, Caídas y Nuevos) con su total en € en cabecera, acceso directo a cada ficha y botón para copiar o compartir el resumen.' }
         ]
     },
     {
@@ -601,7 +602,7 @@ const MANUAL_SECTIONS = [
         items: [
             { label: 'Pestañas y acciones rápidas', text: 'Alterna arriba entre Clientes y Posibles, crea un Nuevo Cliente, abre el radar Clientes Cerca o filtra por zona (Asturias, Cantabria, León, Galicia). Si hay cambios pendientes offline verás un aviso para subirlos a Drive.' },
             { label: 'Buscador inteligente', text: 'Localiza cualquier tienda por nombre, código o población mediante texto o dictado por voz.' },
-            { label: 'Ficha completa', text: 'Consulta código, contacto, correo, NIF, horario y teléfonos (pulsa un dato para copiarlo); usa Cómo llegar, Llamar, Whatsapp o Mail, guarda nota fija o notas de visita con recordatorio, revisa el historial (año actual y total) y pulsa Nuevo pedido.' },
+            { label: 'Ficha completa e historial por años', text: 'Consulta código, contacto, correo, NIF, horario y teléfonos (pulsa un dato para copiarlo); usa Cómo llegar, Llamar, Whatsapp o Mail, guarda nota fija o notas de visita con recordatorio y pulsa Nuevo pedido. En el Historial de Pedidos, el año en curso se muestra en blanco y cada año anterior aparece agrupado en su propio bloque de color suave (automático al cambiar de año) con su subtotal anual.' },
             { label: 'Captura GPS', text: 'Al crear o editar un cliente puedes guardar tu ubicación actual para situarlo con exactitud en el mapa y en las rutas.' }
         ],
         tip: 'Para importar un Excel de clientes o bajar/subir la lista de clientes a Google Drive, entra en ≡ → Backups → Clientes (Excel y Drive).'
@@ -714,6 +715,7 @@ const MANUAL_SECTIONS = [
             { label: 'Copia en la Nube (Google Drive)', text: 'Auto-Backup de lunes a viernes desde las 20:30 h (una copia al día, sin distinguir festivos), subida manual con Guardar Ahora y botón Ver Historial para restaurar o eliminar copias anteriores.' },
             { label: 'Copia en Excel (.XLSX)', text: 'Descarga copia local en Excel, importa un archivo Excel o pulsa Subir copia Excel a Google Drive. Incluye también Posibles Clientes e historial de visitas.' },
             { label: 'Clientes (Excel y Drive)', text: 'Usa Bajar Drive, Subir Drive o Importar Excel de Clientes. Muestra un indicador si tienes cambios de clientes pendientes de subir.' },
+            { label: 'Histórico 2022–2025 (JSON)', text: 'Permite añadir pedidos históricos desde un archivo JSON limpio sin borrar ni sobrescribir tus pedidos actuales (muestra resumen por año y evita duplicados). Incluye el botón Quitar histórico importado para revertir solo ese bloque si lo necesitas.' },
             { label: 'WhatsApp y Correo', text: 'Elige tu app preferida (WhatsApp Business, Personal o Preguntar; Predeterminada, Gmail, Outlook o Preguntar) y guarda tu correo de trabajo opcional.' },
             { label: 'Servidor Google Drive y Token', text: 'Configura la URL de Apps Script, añade una Clave secreta (Token opcional) si usas API_SECRET en tu script y comprueba el acceso con Probar enlace.' },
             { label: 'Años Comerciales', text: 'Consulta los ejercicios activos, añade años nuevos con Añadir y genera cuando quieras el archivo Resumen Anual a Drive.' },
@@ -1430,7 +1432,7 @@ window.openNearbyRadarModal = async function() {
                         <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px;">
                             <div style="min-width: 0; flex: 1;">
                                 <div style="display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;">
-                                    <span style="background: #d97706; color: white; font-size: 10px; font-weight: 900; padding: 2px 6px; border-radius: 6px; flex-shrink: 0;">#${idx + 1}</span>
+                                    <span style="background: #d97706; color: white; font-size: 10px; font-weight: 900; padding: 2px 6px; border-radius: 6px; flex-shrink: 0;">${idx + 1}</span>
                                     <span style="background: ${isDark ? 'rgba(245, 158, 11, 0.22)' : '#fef3c7'}; color: ${isDark ? '#fbbf24' : '#b45309'}; border: 1px solid ${isDark ? 'rgba(245, 158, 11, 0.45)' : '#fcd34d'}; font-size: 9.5px; font-weight: 900; padding: 2px 6px; border-radius: 999px; letter-spacing: 0.3px; flex-shrink: 0;">POSIBLE</span>
                                     <span style="font-size: 14px; font-weight: 900; color: ${titleCol}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase;">${escapeHtml(p.name || 'Posible cliente')}</span>
                                 </div>
@@ -1498,7 +1500,7 @@ window.openNearbyRadarModal = async function() {
                     <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px;">
                         <div style="min-width: 0; flex: 1;">
                             <div style="display: flex; align-items: center; gap: 6px;">
-                                <span style="background: #0f172a; color: white; font-size: 10px; font-weight: 900; padding: 2px 6px; border-radius: 6px;">#${idx + 1}</span>
+                                <span style="background: #0f172a; color: white; font-size: 10px; font-weight: 900; padding: 2px 6px; border-radius: 6px;">${idx + 1}</span>
                                 <span style="font-size: 11px; font-weight: 800; color: ${mutedCol};">${escapeHtml(c.code || '')}</span>
                                 <span style="font-size: 14px; font-weight: 900; color: ${titleCol}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase;">${escapeHtml(c.name || '')}</span>
                             </div>
