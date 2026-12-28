@@ -398,6 +398,8 @@ async function renderDash(isBack = false) {
             </button>
         </div>
 
+        <div id="dashWeeklyDueBannerSlot"></div>
+
         ${dueVisitAlerts.length > 0 ? `
         <div class="dash-visit-alert-banner" onclick="openVisitNotesModal()">
             <div class="dash-visit-alert-icon">
@@ -603,6 +605,7 @@ async function renderDash(isBack = false) {
     
     if (typeof initDashCharts === 'function') initDashCharts(stats);
     if (window.activeCurrentNav) window.activeCurrentNav('dash');
+    _renderDashWeeklyDueBanner();
 
     // Ocultar Splash Screen tras un breve retardo para asegurar suavidad
     if (_dashSplashTimer) clearTimeout(_dashSplashTimer);
@@ -928,6 +931,81 @@ function openAnnualClosingReport(year) {
     if (startInput) startInput.value = `${targetYear}-01-01`;
     if (endInput) endInput.value = `${targetYear}-12-31`;
 }
+
+function _getCurrentIsoWeekKey() {
+    const now = new Date();
+    const d = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+    const dayNum = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+    const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+    return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+async function _renderDashWeeklyDueBanner() {
+    const slot = document.getElementById('dashWeeklyDueBannerSlot');
+    if (!slot || typeof window.computeDueCycleSummary !== 'function') return;
+    const weekKey = _getCurrentIsoWeekKey();
+    try {
+        if (localStorage.getItem('weekly_due_banner_dismissed_week') === weekKey) {
+            slot.innerHTML = '';
+            return;
+        }
+        const [clients, orders] = await Promise.all([
+            dataManager.getClients(),
+            dataManager.getOrders()
+        ]);
+        const summary = window.computeDueCycleSummary(clients, orders);
+        const overdueN = summary.overdue.length;
+        const weekN = summary.thisWeek.length;
+        if (overdueN + weekN === 0) {
+            slot.innerHTML = '';
+            return;
+        }
+        const isDark = document.body.classList.contains('dark-mode');
+        const bg = isDark ? 'rgba(245, 158, 11, 0.14)' : '#fffbeb';
+        const border = isDark ? 'rgba(251, 191, 36, 0.38)' : '#fde68a';
+        const titleColor = isDark ? '#fef3c7' : '#92400e';
+        const subColor = isDark ? '#fde68a' : '#b45309';
+
+        // Verificar que seguimos en Dash y el slot existe
+        const liveSlot = document.getElementById('dashWeeklyDueBannerSlot');
+        if (!liveSlot) return;
+
+        liveSlot.innerHTML = `
+            <div style="margin:10px 0 2px;padding:12px 13px;border-radius:16px;background:${bg};border:1px solid ${border};display:flex;flex-direction:column;gap:9px;">
+                <div style="display:flex;align-items:center;gap:10px;">
+                    <div style="width:36px;height:36px;border-radius:11px;background:${isDark ? 'rgba(245,158,11,0.22)' : '#fef3c7'};color:${isDark ? '#fbbf24' : '#d97706'};display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                        <span class="material-icons-round" style="font-size:20px;">event_available</span>
+                    </div>
+                    <div style="flex:1;min-width:0;">
+                        <div style="font-size:14px;font-weight:800;color:${titleColor};line-height:1.2;">Repaso semanal de pedidos</div>
+                        <div style="font-size:12px;font-weight:700;color:${subColor};margin-top:2px;">${overdueN} atrasados · ${weekN} esta semana</div>
+                    </div>
+                </div>
+                <div style="display:flex;gap:8px;width:100%;">
+                    <button type="button" onclick="if(typeof window.openWeeklyDueAlerts==='function') window.openWeeklyDueAlerts();" style="flex:1.4;min-height:40px;padding:8px 12px;border:none;border-radius:11px;background:#d97706;color:#ffffff;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer;">
+                        Ver lista
+                    </button>
+                    <button type="button" onclick="dismissWeeklyDueBanner()" style="flex:0.8;min-height:40px;padding:8px 10px;border:1px solid ${border};border-radius:11px;background:${isDark ? 'rgba(15,23,42,0.5)' : '#ffffff'};color:${titleColor};font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;">
+                        Ocultar
+                    </button>
+                </div>
+            </div>
+        `;
+    } catch (err) {
+        console.warn('No se pudo calcular el aviso semanal de pedidos:', err);
+    }
+}
+
+function dismissWeeklyDueBanner() {
+    try {
+        localStorage.setItem('weekly_due_banner_dismissed_week', _getCurrentIsoWeekKey());
+    } catch (_) {}
+    const slot = document.getElementById('dashWeeklyDueBannerSlot');
+    if (slot) slot.innerHTML = '';
+}
+window.dismissWeeklyDueBanner = dismissWeeklyDueBanner;
 
 async function dismissAnnualReportBanner(year) {
     const targetYear = parseInt(year, 10);

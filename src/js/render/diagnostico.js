@@ -110,10 +110,11 @@ function _diagResolveProvince(client, order) {
 }
 
 function _diagZoneLabel(z) {
-    if (z === 'ASTURIAS') return 'Asturias';
-    if (z === 'CANTABRIA') return 'Cantabria';
-    if (z === 'LEÓN') return 'León';
-    if (z === 'GALICIA') return 'Galicia';
+    const n = _diagNorm(z);
+    if (n === 'ASTURIAS') return 'Asturias';
+    if (n === 'CANTABRIA') return 'Cantabria';
+    if (n === 'LEON') return 'León';
+    if (n === 'GALICIA') return 'Galicia';
     return 'Otras';
 }
 
@@ -753,14 +754,14 @@ function _buildDiagClientsListHtml(r, tab) {
     let list = [];
     let emptyText = 'No hay clientes en esta categoría para este periodo.';
     if (tab === 'recuperar') {
-        list = r.toRecover.slice(0, 15);
+        list = r.toRecover;
         emptyText = '¡Genial! Todos los clientes del año pasado ya han pedido en este periodo.';
     } else if (tab === 'subidas') {
-        list = r.topGains.slice(0, 15);
+        list = r.topGains;
     } else if (tab === 'caidas') {
-        list = r.topDrops.slice(0, 15);
+        list = r.topDrops;
     } else if (tab === 'nuevos') {
-        list = r.newClientsList.slice(0, 15);
+        list = r.newClientsList;
     }
 
     if (list.length === 0) {

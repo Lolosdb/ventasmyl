@@ -738,7 +738,18 @@ function clearTotalesDetailSearch() {
 }
 
 // --- ALERTAS ---
-let _alertsFilterMode = 'all'; // 'all' | 'overdue' | 'ok'
+let _alertsTabMode = 'ciclo'; // 'ciclo' (ciclo real aprendido) | 'fixed45' (+45 días clásico)
+let _alertsFilterMode = 'due'; // En 'ciclo': 'due' (Atrasados+Semana) | 'overdue' | 'week' | 'ok'; en 'fixed45': 'all' | 'overdue' | 'ok'
+let _alertsZoneFilter = 'ALL'; // 'ALL' | 'ASTURIAS' | 'CANTABRIA' | 'LEON' | 'GALICIA'
+
+function _normAlertZone(prov) {
+    const p = normalizeTextKey(prov || '').toUpperCase();
+    if (p.includes('ASTURIAS') || p.includes('OVIEDO') || p.includes('GIJON')) return 'ASTURIAS';
+    if (p.includes('CANTABRIA') || p.includes('SANTANDER')) return 'CANTABRIA';
+    if (p.includes('LEON') || p.includes('PALENCIA') || p.includes('ZAMORA')) return 'LEON';
+    if (p.includes('GALICIA') || p.includes('LUGO') || p.includes('CORUNA') || p.includes('OURENSE') || p.includes('PONTEVEDRA')) return 'GALICIA';
+    return 'OTRAS';
+}
 
 function _escapeAlertHtml(val) {
     return _escapeAnalyticsHtml(val);
@@ -754,62 +765,27 @@ async function renderAlertas(isBack = false) {
     if (typeof updateHistoryState === 'function') updateHistoryState('alertas', isBack);
     const app = document.getElementById('app');
     const headerHtml = getCommonHeaderHtml('Alertas de Clientes');
-    
-    const orders = await dataManager.getOrders();
-    const clients = await dataManager.getClients();
-    const lookup = dataManager.buildClientLookup(clients);
-    const now = new Date();
-    const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const currentYear = todayLocal.getFullYear();
-    
-    const lastPurchase = {};
-    orders.forEach(o => {
-        const rawDate = o.dateISO || o.date;
-        if (!rawDate) return;
-        if (getYearFromDate(rawDate) !== currentYear) return;
-        const amt = parseFloat(o.amount) || 0;
-        if (amt <= 0) return;
-        const orderDate = _parseAnalyticsLocalDate(rawDate);
-        if (!orderDate || orderDate > todayLocal) return;
 
-        const c = dataManager.resolveClientForOrder(o, lookup);
-        const key = c ? `code_${c.code}` : `shop_${normalizeTextKey(o.shop)}`;
-        const orderTime = orderDate.getTime();
-        if (!lastPurchase[key] || orderTime >= lastPurchase[key].orderTime) {
-            lastPurchase[key] = {
-                dateISO: rawDate,
-                orderDate,
-                orderTime,
-                amount: amt,
-                client: c,
-                fallbackShop: o.shop
-            };
-        }
-    });
+    const [orders, clients] = await Promise.all([
+        dataManager.getOrders(),
+        dataManager.getClients()
+    ]);
 
-    const entries = Object.values(lastPurchase).map(item => {
-        const days = Math.max(0, Math.floor((todayLocal - item.orderDate) / (1000 * 60 * 60 * 24)));
-        const c = item.client;
-        const primaryPhone = c ? (c.phone || c.phone2 || '') : '';
-        return {
-            shop: c ? c.name : item.fallbackShop,
-            days,
-            lastDateISO: item.dateISO,
-            lastAmount: item.amount,
-            phone: primaryPhone,
-            hasNotes: Boolean(c && c.notes && String(c.notes).trim().length > 0),
-            location: c ? c.location : '',
-            province: c ? c.province : '',
-            code: c ? c.code : null
-        };
-    }).sort((a,b) => b.days - a.days);
-
-    const overdueCount = entries.filter(e => e.days > 45).length;
-    const okCount = entries.length - overdueCount;
-
+    const isCycleMode = _alertsTabMode === 'ciclo' && typeof window.computeDueCycleSummary === 'function';
     let contentHtml = '<main class="alerts-view-main">';
-    
+
     contentHtml += `
+        <div class="alerts-mode-tabs" role="tablist">
+            <button type="button" class="alerts-mode-tab ${isCycleMode ? 'is-active' : ''}" onclick="setAlertTabMode('ciclo')">
+                <span class="material-icons-round">schedule</span>
+                <span>Les toca</span>
+            </button>
+            <button type="button" class="alerts-mode-tab ${!isCycleMode ? 'is-active' : ''}" onclick="setAlertTabMode('fixed45')">
+                <span class="material-icons-round">history</span>
+                <span>+45 días</span>
+            </button>
+        </div>
+
         <div class="pro-search-bar alerts-search-bar">
             <span class="material-icons-round pro-search-icon">search</span>
             <input type="text" id="alertSearchInput" class="pro-search-input" placeholder="Buscar por tienda, población o provincia..." 
@@ -829,91 +805,261 @@ async function renderAlertas(isBack = false) {
                 </button>
             </div>
         </div>
-
-        <div class="alerts-filter-grid">
-            <button type="button" class="alerts-filter-card is-all ${_alertsFilterMode === 'all' ? 'is-active' : ''}" data-filter="all" onclick="setAlertFilterMode('all')">
-                <span class="alerts-filter-count">${entries.length}</span>
-                <span class="alerts-filter-label">Todos</span>
-            </button>
-            <button type="button" class="alerts-filter-card is-overdue ${_alertsFilterMode === 'overdue' ? 'is-active' : ''}" data-filter="overdue" onclick="setAlertFilterMode('overdue')">
-                <span class="alerts-filter-count">${overdueCount}</span>
-                <span class="alerts-filter-label">+45 días</span>
-            </button>
-            <button type="button" class="alerts-filter-card is-ok ${_alertsFilterMode === 'ok' ? 'is-active' : ''}" data-filter="ok" onclick="setAlertFilterMode('ok')">
-                <span class="alerts-filter-count">${okCount}</span>
-                <span class="alerts-filter-label">Al día</span>
-            </button>
-        </div>
-
-        <div id="alertsListContainer">
     `;
-    
-    if (entries.length === 0) {
-        contentHtml += '<div class="alerts-empty-state">Sin actividad de pedidos este año</div>';
+
+    if (isCycleMode) {
+        const cycleData = window.computeDueCycleSummary(clients, orders);
+        const allCycle = cycleData.all || [];
+        const overdueCount = cycleData.overdue.length;
+        const weekCount = cycleData.thisWeek.length;
+        const okCount = cycleData.upcoming.length;
+
+        const validModes = ['overdue', 'week', 'ok', 'due'];
+        if (!validModes.includes(_alertsFilterMode)) _alertsFilterMode = 'due';
+
+        contentHtml += `
+            <div class="alerts-zone-row" role="group" aria-label="Filtrar por comunidad">
+                ${[['ALL', 'Todas'], ['ASTURIAS', 'Asturias'], ['CANTABRIA', 'Cantabria'], ['LEON', 'León'], ['GALICIA', 'Galicia']].map(([key, lbl]) => `
+                    <button type="button" class="alerts-zone-pill ${_alertsZoneFilter === key ? 'is-active' : ''}" data-zone="${key}" onclick="setAlertZoneFilter('${key}')">${lbl}</button>
+                `).join('')}
+            </div>
+
+            <div class="alerts-filter-grid">
+                <button type="button" class="alerts-filter-card is-overdue ${_alertsFilterMode === 'overdue' ? 'is-active' : ''}" data-filter="overdue" onclick="setAlertFilterMode('overdue')">
+                    <span class="alerts-filter-count">${overdueCount}</span>
+                    <span class="alerts-filter-label">Atrasados</span>
+                </button>
+                <button type="button" class="alerts-filter-card is-week ${_alertsFilterMode === 'week' ? 'is-active' : ''}" data-filter="week" onclick="setAlertFilterMode('week')">
+                    <span class="alerts-filter-count">${weekCount}</span>
+                    <span class="alerts-filter-label">Esta semana</span>
+                </button>
+                <button type="button" class="alerts-filter-card is-ok ${_alertsFilterMode === 'ok' ? 'is-active' : ''}" data-filter="ok" onclick="setAlertFilterMode('ok')">
+                    <span class="alerts-filter-count">${okCount}</span>
+                    <span class="alerts-filter-label">Próximos</span>
+                </button>
+            </div>
+
+            <div id="alertsListContainer">
+        `;
+
+        if (allCycle.length === 0) {
+            contentHtml += '<div class="alerts-empty-state">No hay suficientes pedidos recientes para calcular ciclos todavía</div>';
+        } else {
+            allCycle.forEach(e => {
+                const statusKey = e.dueStatus; // 'overdue' | 'week' | 'ok'
+                const themeClass = statusKey === 'overdue' ? 'red-theme' : (statusKey === 'week' ? 'amber-theme' : 'green-theme');
+                const zoneKey = _normAlertZone(e.province);
+                const searchData = _escapeAlertHtml(`${e.name} ${e.location} ${e.province}`.toLowerCase());
+                const rawPhone = String(e.phone || '');
+                const cleanCallPhone = rawPhone.replace(/[^\d+]/g, '');
+                const cleanWaPhone = rawPhone.replace(/\D/g, '');
+                const hasPhone = /\d{6,}/.test(cleanWaPhone);
+                const lastDateStr = _formatAlertShortDate(e.lastOrderDate);
+                const avgStr = e.lastAmount > 0 ? ` · media ${formatCurrency(Math.round(e.lastAmount))}` : '';
+                const hasClientCode = e.code !== null && e.code !== undefined && String(e.code).trim() !== '';
+                const codeAttr = hasClientCode
+                    ? `data-client-code="${_escapeAlertHtml(String(e.code))}" onclick="openClientDetailModal(this.dataset.clientCode)"`
+                    : '';
+
+                let badgeText = e.statusBadge || '';
+                const heatStripHtml = Array.isArray(e.monthLevels)
+                    ? `<div class="alert-heat-strip" title="Calendario de calor Ene–Dic">${e.monthLevels.map((lvl, mIdx) => `<span class="alert-heat-cell is-l${lvl}${mIdx === e.currentMonth ? ' is-now' : ''}"></span>`).join('')}</div>`
+                    : '';
+                const windowsLabel = (e.windows && e.windows.length > 0)
+                    ? e.windows.slice(0, 4).map(w => w.label).join(' · ')
+                    : (e.mode === 'ciclo' ? 'Aprendiendo fechas (<2 años)' : '');
+
+                contentHtml += `
+                    <div class="alert-card ${themeClass}"
+                         data-status="${statusKey}"
+                         data-zone="${zoneKey}"
+                         data-search="${searchData}"
+                         ${codeAttr}>
+                        <div class="alert-card-info">
+                            <div class="alert-card-top">
+                                <h3 class="alert-card-title">${_escapeAlertHtml(e.name)}</h3>
+                                ${e.hasNotes ? '<span class="material-icons-round alert-card-pin" title="Tiene nota fija">push_pin</span>' : ''}
+                            </div>
+                            <div class="alert-card-meta">
+                                <span class="alert-card-location">${_escapeAlertHtml(e.location || 'SIN UBICACIÓN')}</span>
+                                <span class="alert-card-dot">·</span>
+                                <span class="alert-card-last">Últ: ${lastDateStr} (hace ${e.daysSince}d)${avgStr}</span>
+                            </div>
+                            ${heatStripHtml}
+                            <div class="alert-card-status-row" style="flex-wrap:wrap;gap:4px;">
+                                <span class="alert-card-badge">
+                                    <span class="alert-status-dot"></span>
+                                    ${badgeText}
+                                </span>
+                                ${windowsLabel ? `<span class="alert-cycle-chip">${windowsLabel}</span>` : ''}
+                            </div>
+                        </div>
+
+                        <div class="alert-card-actions">
+                            ${window.renderCorpActionBtn({
+                                type: 'phone',
+                                onclick: hasPhone ? `window.location.href=${JSON.stringify('tel:' + cleanCallPhone)}` : '',
+                                label: 'Llamar',
+                                title: hasPhone ? 'Llamar' : 'Sin teléfono',
+                                disabled: !hasPhone,
+                                compact: true,
+                                stopPropagation: true
+                            })}
+                            ${window.renderCorpActionBtn({
+                                type: 'whatsapp',
+                                onclick: hasPhone ? `window.openAppWhatsApp(${JSON.stringify(cleanWaPhone)})` : '',
+                                label: 'Whatsapp',
+                                title: hasPhone ? 'Whatsapp' : 'Sin teléfono',
+                                disabled: !hasPhone,
+                                compact: true,
+                                stopPropagation: true
+                            })}
+                        </div>
+                    </div>
+                `;
+            });
+            contentHtml += '<div id="alertsNoMatchMsg" class="alerts-empty-state" style="display: none;">No hay clientes que coincidan con este filtro</div>';
+        }
     } else {
-        entries.forEach(e => {
-            const isDanger = e.days > 45;
-            const statusKey = isDanger ? 'overdue' : 'ok';
-            const searchData = _escapeAlertHtml(`${e.shop} ${e.location} ${e.province}`.toLowerCase());
-            const rawPhone = String(e.phone || '');
-            const cleanCallPhone = rawPhone.replace(/[^\d+]/g, '');
-            const cleanWaPhone = rawPhone.replace(/\D/g, '');
-            const hasPhone = /\d{6,}/.test(cleanWaPhone);
-            const lastDateStr = _formatAlertShortDate(e.lastDateISO);
-            const lastAmountStr = e.lastAmount > 0 ? ` · ${formatCurrency(Math.round(e.lastAmount))}` : '';
-            const hasClientCode = e.code !== null && e.code !== undefined && String(e.code).trim() !== '';
-            const codeAttr = hasClientCode
-                ? `data-client-code="${_escapeAlertHtml(String(e.code))}" onclick="openClientDetailModal(this.dataset.clientCode)"`
-                : '';
+        // Modo clásico (+45 días fijo sobre pedidos del año en curso)
+        if (!['all', 'overdue', 'ok'].includes(_alertsFilterMode)) _alertsFilterMode = 'all';
+        const lookup = dataManager.buildClientLookup(clients);
+        const now = new Date();
+        const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const currentYear = todayLocal.getFullYear();
 
-            contentHtml += `
-                <div class="alert-card ${isDanger ? 'red-theme' : 'green-theme'}" 
-                     data-status="${statusKey}"
-                     data-search="${searchData}"
-                     ${codeAttr}>
-                    
-                    <div class="alert-card-info">
-                        <div class="alert-card-top">
-                            <h3 class="alert-card-title">${_escapeAlertHtml(e.shop)}</h3>
-                            ${e.hasNotes ? '<span class="material-icons-round alert-card-pin" title="Tiene nota fija">push_pin</span>' : ''}
-                        </div>
-                        <div class="alert-card-meta">
-                            <span class="alert-card-location">${_escapeAlertHtml(e.location || 'SIN UBICACIÓN')}</span>
-                            <span class="alert-card-dot">·</span>
-                            <span class="alert-card-last">Últ: ${lastDateStr}${lastAmountStr}</span>
-                        </div>
-                        <div class="alert-card-status-row">
-                            <span class="alert-card-badge">
-                                <span class="alert-status-dot"></span>
-                                ${isDanger ? `Hace ${e.days} días (+45d)` : (e.days === 0 ? 'Al día · Hoy' : `Al día · Hace ${e.days} días`)}
-                            </span>
-                        </div>
-                    </div>
+        const lastPurchase = {};
+        orders.forEach(o => {
+            const rawDate = o.dateISO || o.date;
+            if (!rawDate) return;
+            if (getYearFromDate(rawDate) !== currentYear) return;
+            const amt = parseFloat(o.amount) || 0;
+            if (amt <= 0) return;
+            const orderDate = _parseAnalyticsLocalDate(rawDate);
+            if (!orderDate || orderDate > todayLocal) return;
 
-                    <div class="alert-card-actions">
-                        ${window.renderCorpActionBtn({
-                            type: 'phone',
-                            onclick: hasPhone ? `window.location.href=${JSON.stringify('tel:' + cleanCallPhone)}` : '',
-                            label: 'Llamar',
-                            title: hasPhone ? 'Llamar' : 'Sin teléfono',
-                            disabled: !hasPhone,
-                            compact: true,
-                            stopPropagation: true
-                        })}
-                        ${window.renderCorpActionBtn({
-                            type: 'whatsapp',
-                            onclick: hasPhone ? `window.openAppWhatsApp(${JSON.stringify(cleanWaPhone)})` : '',
-                            label: 'Whatsapp',
-                            title: hasPhone ? 'Whatsapp' : 'Sin teléfono',
-                            disabled: !hasPhone,
-                            compact: true,
-                            stopPropagation: true
-                        })}
-                    </div>
-                </div>
-            `;
+            const c = dataManager.resolveClientForOrder(o, lookup);
+            const key = c ? `code_${c.code}` : `shop_${normalizeTextKey(o.shop)}`;
+            const orderTime = orderDate.getTime();
+            if (!lastPurchase[key] || orderTime >= lastPurchase[key].orderTime) {
+                lastPurchase[key] = {
+                    dateISO: rawDate,
+                    orderDate,
+                    orderTime,
+                    amount: amt,
+                    client: c,
+                    fallbackShop: o.shop
+                };
+            }
         });
-        contentHtml += '<div id="alertsNoMatchMsg" class="alerts-empty-state" style="display: none;">No hay clientes que coincidan con este filtro</div>';
+
+        const entries = Object.values(lastPurchase).map(item => {
+            const days = Math.max(0, Math.floor((todayLocal - item.orderDate) / (1000 * 60 * 60 * 24)));
+            const c = item.client;
+            const primaryPhone = c ? (c.phone || c.phone2 || '') : '';
+            return {
+                shop: c ? c.name : item.fallbackShop,
+                days,
+                lastDateISO: item.dateISO,
+                lastAmount: item.amount,
+                phone: primaryPhone,
+                hasNotes: Boolean(c && c.notes && String(c.notes).trim().length > 0),
+                location: c ? c.location : '',
+                province: c ? c.province : '',
+                code: c ? c.code : null
+            };
+        }).sort((a,b) => b.days - a.days);
+
+        const overdueCount = entries.filter(e => e.days > 45).length;
+        const okCount = entries.length - overdueCount;
+
+        contentHtml += `
+            <div class="alerts-filter-grid">
+                <button type="button" class="alerts-filter-card is-all ${_alertsFilterMode === 'all' ? 'is-active' : ''}" data-filter="all" onclick="setAlertFilterMode('all')">
+                    <span class="alerts-filter-count">${entries.length}</span>
+                    <span class="alerts-filter-label">Todos</span>
+                </button>
+                <button type="button" class="alerts-filter-card is-overdue ${_alertsFilterMode === 'overdue' ? 'is-active' : ''}" data-filter="overdue" onclick="setAlertFilterMode('overdue')">
+                    <span class="alerts-filter-count">${overdueCount}</span>
+                    <span class="alerts-filter-label">+45 días</span>
+                </button>
+                <button type="button" class="alerts-filter-card is-ok ${_alertsFilterMode === 'ok' ? 'is-active' : ''}" data-filter="ok" onclick="setAlertFilterMode('ok')">
+                    <span class="alerts-filter-count">${okCount}</span>
+                    <span class="alerts-filter-label">Al día</span>
+                </button>
+            </div>
+
+            <div id="alertsListContainer">
+        `;
+
+        if (entries.length === 0) {
+            contentHtml += '<div class="alerts-empty-state">Sin actividad de pedidos este año</div>';
+        } else {
+            entries.forEach(e => {
+                const isDanger = e.days > 45;
+                const statusKey = isDanger ? 'overdue' : 'ok';
+                const searchData = _escapeAlertHtml(`${e.shop} ${e.location} ${e.province}`.toLowerCase());
+                const rawPhone = String(e.phone || '');
+                const cleanCallPhone = rawPhone.replace(/[^\d+]/g, '');
+                const cleanWaPhone = rawPhone.replace(/\D/g, '');
+                const hasPhone = /\d{6,}/.test(cleanWaPhone);
+                const lastDateStr = _formatAlertShortDate(e.lastDateISO);
+                const lastAmountStr = e.lastAmount > 0 ? ` · ${formatCurrency(Math.round(e.lastAmount))}` : '';
+                const hasClientCode = e.code !== null && e.code !== undefined && String(e.code).trim() !== '';
+                const codeAttr = hasClientCode
+                    ? `data-client-code="${_escapeAlertHtml(String(e.code))}" onclick="openClientDetailModal(this.dataset.clientCode)"`
+                    : '';
+
+                contentHtml += `
+                    <div class="alert-card ${isDanger ? 'red-theme' : 'green-theme'}" 
+                         data-status="${statusKey}"
+                         data-zone="ALL"
+                         data-search="${searchData}"
+                         ${codeAttr}>
+                        
+                        <div class="alert-card-info">
+                            <div class="alert-card-top">
+                                <h3 class="alert-card-title">${_escapeAlertHtml(e.shop)}</h3>
+                                ${e.hasNotes ? '<span class="material-icons-round alert-card-pin" title="Tiene nota fija">push_pin</span>' : ''}
+                            </div>
+                            <div class="alert-card-meta">
+                                <span class="alert-card-location">${_escapeAlertHtml(e.location || 'SIN UBICACIÓN')}</span>
+                                <span class="alert-card-dot">·</span>
+                                <span class="alert-card-last">Últ: ${lastDateStr}${lastAmountStr}</span>
+                            </div>
+                            <div class="alert-card-status-row">
+                                <span class="alert-card-badge">
+                                    <span class="alert-status-dot"></span>
+                                    ${isDanger ? `Hace ${e.days} días (+45d)` : (e.days === 0 ? 'Al día · Hoy' : `Al día · Hace ${e.days} días`)}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="alert-card-actions">
+                            ${window.renderCorpActionBtn({
+                                type: 'phone',
+                                onclick: hasPhone ? `window.location.href=${JSON.stringify('tel:' + cleanCallPhone)}` : '',
+                                label: 'Llamar',
+                                title: hasPhone ? 'Llamar' : 'Sin teléfono',
+                                disabled: !hasPhone,
+                                compact: true,
+                                stopPropagation: true
+                            })}
+                            ${window.renderCorpActionBtn({
+                                type: 'whatsapp',
+                                onclick: hasPhone ? `window.openAppWhatsApp(${JSON.stringify(cleanWaPhone)})` : '',
+                                label: 'Whatsapp',
+                                title: hasPhone ? 'Whatsapp' : 'Sin teléfono',
+                                disabled: !hasPhone,
+                                compact: true,
+                                stopPropagation: true
+                            })}
+                        </div>
+                    </div>
+                `;
+            });
+            contentHtml += '<div id="alertsNoMatchMsg" class="alerts-empty-state" style="display: none;">No hay clientes que coincidan con este filtro</div>';
+        }
     }
 
     contentHtml += '</div></main>';
@@ -923,8 +1069,33 @@ async function renderAlertas(isBack = false) {
     if (window.restoreScroll) window.restoreScroll();
 }
 
+window.setAlertTabMode = function(tab) {
+    _alertsTabMode = tab === 'fixed45' ? 'fixed45' : 'ciclo';
+    _alertsFilterMode = _alertsTabMode === 'ciclo' ? 'due' : 'all';
+    renderAlertas(true);
+};
+
+window.setAlertZoneFilter = function(zone) {
+    _alertsZoneFilter = zone || 'ALL';
+    document.querySelectorAll('.alerts-zone-pill').forEach(btn => {
+        btn.classList.toggle('is-active', btn.getAttribute('data-zone') === _alertsZoneFilter);
+    });
+    filterAlerts();
+};
+
+window.openWeeklyDueAlerts = function() {
+    _alertsTabMode = 'ciclo';
+    _alertsFilterMode = 'due';
+    _alertsZoneFilter = 'ALL';
+    renderAlertas();
+};
+
 window.setAlertFilterMode = function(mode) {
-    _alertsFilterMode = mode || 'all';
+    if (_alertsTabMode === 'ciclo' && _alertsFilterMode === mode) {
+        _alertsFilterMode = 'due'; // volver a Atrasados + Esta semana al desmarcar
+    } else {
+        _alertsFilterMode = mode || (_alertsTabMode === 'ciclo' ? 'due' : 'all');
+    }
     document.querySelectorAll('.alerts-filter-card').forEach(btn => {
         btn.classList.toggle('is-active', btn.getAttribute('data-filter') === _alertsFilterMode);
     });
@@ -943,9 +1114,12 @@ window.filterAlerts = function() {
     cards.forEach(card => {
         const searchData = norm(card.getAttribute('data-search') || '');
         const status = card.getAttribute('data-status') || '';
+        const zone = card.getAttribute('data-zone') || 'ALL';
         const matchesSearch = !filter || searchData.includes(filter);
-        const matchesStatus = _alertsFilterMode === 'all' || status === _alertsFilterMode;
-        const show = matchesSearch && matchesStatus;
+        const matchesZone = _alertsTabMode !== 'ciclo' || _alertsZoneFilter === 'ALL' || zone === _alertsZoneFilter;
+        const matchesStatus = _alertsFilterMode === 'all'
+            || (_alertsFilterMode === 'due' ? (status === 'overdue' || status === 'week') : status === _alertsFilterMode);
+        const show = matchesSearch && matchesZone && matchesStatus;
         card.style.display = show ? '' : 'none';
         if (show) visibleCount++;
     });

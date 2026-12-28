@@ -339,3 +339,203 @@ body.dark-mode .green-theme .alert-card-badge {
 body.dark-mode .alert-card-pin {
     color: #fbbf24;
 }
+
+/* --- PESTAÑAS MODO ALERTAS ("LES TOCA" vs "+45 DÍAS") Y FILTRO DE ZONA --- */
+.alerts-mode-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    background: #e2e8f0;
+    border-radius: 14px;
+    padding: 4px;
+    margin-bottom: 10px;
+}
+
+.alerts-mode-tab {
+    border: none;
+    background: transparent;
+    color: #475569;
+    border-radius: 11px;
+    min-height: 38px;
+    padding: 6px 10px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.alerts-mode-tab .material-icons-round {
+    font-size: 17px;
+}
+
+.alerts-mode-tab.is-active {
+    background: #ffffff;
+    color: #0284c7;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.alerts-zone-row {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    margin-bottom: 10px;
+    -webkit-overflow-scrolling: touch;
+}
+
+.alerts-zone-pill {
+    flex: 0 0 auto;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    color: #475569;
+    border-radius: 999px;
+    padding: 6px 12px;
+    min-height: 34px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.alerts-zone-pill.is-active {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+}
+
+.alerts-filter-card.is-week .alerts-filter-count {
+    color: #d97706;
+}
+
+.alerts-filter-card.is-week.is-active {
+    background: #fffbeb;
+    border-color: #f59e0b;
+    box-shadow: 0 4px 12px rgba(245, 158, 11, 0.16);
+}
+
+.alerts-filter-card.is-week.is-active .alerts-filter-label {
+    color: #b45309;
+}
+
+.alert-card.amber-theme {
+    border-color: #fde68a;
+}
+
+.alert-card.amber-theme::before {
+    background: #f59e0b;
+}
+
+.amber-theme .alert-card-badge {
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    color: #b45309;
+}
+
+.alert-cycle-chip {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #64748b;
+    margin-left: 4px;
+    white-space: nowrap;
+}
+
+.alert-trend-pill {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 2px 6px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.alert-trend-pill.is-fast { background: #dcfce7; color: #166534; }
+.alert-trend-pill.is-slow { background: #fef3c7; color: #92400e; }
+
+body.dark-mode .alerts-mode-tabs {
+    background: #1e293b;
+}
+
+body.dark-mode .alerts-mode-tab {
+    color: #94a3b8;
+}
+
+body.dark-mode .alerts-mode-tab.is-active {
+    background: #0f172a;
+    color: #38bdf8;
+}
+
+body.dark-mode .alerts-zone-pill {
+    background: #1e293b;
+    border-color: #334155;
+    color: #cbd5e1;
+}
+
+body.dark-mode .alerts-zone-pill.is-active {
+    background: #0284c7;
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+body.dark-mode .alerts-filter-card.is-week.is-active {
+    background: rgba(245, 158, 11, 0.2);
+    border-color: #f59e0b;
+}
+
+body.dark-mode .alerts-filter-card.is-week.is-active .alerts-filter-label {
+    color: #fde68a;
+}
+
+body.dark-mode .alert-card.amber-theme {
+    border-color: rgba(245, 158, 11, 0.45);
+}
+
+body.dark-mode .amber-theme .alert-card-badge {
+    background: rgba(245, 158, 11, 0.18);
+    border-color: rgba(251, 191, 36, 0.4);
+    color: #fde68a;
+}
+
+body.dark-mode .alert-cycle-chip {
+    color: #94a3b8;
+}
+
+body.dark-mode .alert-trend-pill.is-fast { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+body.dark-mode .alert-trend-pill.is-slow { background: rgba(245, 158, 11, 0.2); color: #fde68a; }
+
+/* Mini tira de calor Ene–Dic en Alertas ("Les toca") */
+.alert-heat-strip {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 2.5px;
+    margin: 2px 0 3px;
+    max-width: 196px;
+}
+
+.alert-heat-cell {
+    height: 6px;
+    border-radius: 2px;
+    background: #e2e8f0;
+}
+
+.alert-heat-cell.is-l0 { background: #e2e8f0; }
+.alert-heat-cell.is-l1 { background: #bae6fd; }
+.alert-heat-cell.is-l2 { background: #fde68a; }
+.alert-heat-cell.is-l3 { background: #fb923c; }
+.alert-heat-cell.is-l4 { background: #ef4444; }
+.alert-heat-cell.is-now {
+    box-shadow: 0 0 0 1.5px #0f172a;
+}
+
+body.dark-mode .alert-heat-cell.is-l0 { background: #334155; }
+body.dark-mode .alert-heat-cell.is-l1 { background: #0369a1; }
+body.dark-mode .alert-heat-cell.is-l2 { background: #d97706; }
+body.dark-mode .alert-heat-cell.is-l3 { background: #ea580c; }
+body.dark-mode .alert-heat-cell.is-l4 { background: #ef4444; }
+body.dark-mode .alert-heat-cell.is-now {
+    box-shadow: 0 0 0 1.5px #f8fafc;
+}

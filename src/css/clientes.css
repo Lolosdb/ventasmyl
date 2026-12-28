@@ -2741,6 +2741,109 @@ body.dark-mode .cd-history-year-block.is-tone-5 { background: rgba(225, 29, 72, 
 body.dark-mode .cd-history-year-block.is-tone-5 .cd-history-year-label,
 body.dark-mode .cd-history-year-block.is-tone-5 .cd-history-year-meta { color: #fecdd3; }
 
+/* Chip resumen de ciclo habitual aprendido en la ficha del cliente */
+.cd-cycle-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 7px 0 6px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    font-size: 11.5px;
+    line-height: 1.3;
+    color: #075985;
+}
+
+.cd-cycle-strip.is-overdue {
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #991b1b;
+}
+
+.cd-cycle-strip.is-week {
+    background: #fffbeb;
+    border-color: #fde68a;
+    color: #92400e;
+}
+
+.cd-cycle-main {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    font-weight: 700;
+}
+
+.cd-cycle-main .material-icons-round {
+    font-size: 15px;
+    flex-shrink: 0;
+}
+
+.cd-cycle-sub {
+    font-size: 10.5px;
+    font-weight: 700;
+    opacity: 0.88;
+}
+
+body.dark-mode .cd-cycle-strip {
+    background: rgba(2, 132, 199, 0.14);
+    border-color: rgba(56, 189, 248, 0.35);
+    color: #bae6fd;
+}
+
+body.dark-mode .cd-cycle-strip.is-overdue {
+    background: rgba(239, 68, 68, 0.16);
+    border-color: rgba(248, 113, 113, 0.38);
+    color: #fca5a5;
+}
+
+body.dark-mode .cd-cycle-strip.is-week {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(251, 191, 36, 0.38);
+    color: #fde68a;
+}
+
+/* Calendario de calor anual Ene–Dic en Ficha de Cliente */
+.cd-heat-grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 3px;
+    margin: 5px 0 4px;
+}
+
+.cd-heat-cell {
+    height: 19px;
+    border-radius: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9.5px;
+    font-weight: 900;
+    background: #e2e8f0;
+    color: #64748b;
+}
+
+.cd-heat-cell.is-l0 { background: rgba(148, 163, 184, 0.22); color: #64748b; }
+.cd-heat-cell.is-l1 { background: #bae6fd; color: #075985; }
+.cd-heat-cell.is-l2 { background: #fde68a; color: #92400e; }
+.cd-heat-cell.is-l3 { background: #fb923c; color: #ffffff; }
+.cd-heat-cell.is-l4 { background: #ef4444; color: #ffffff; }
+
+.cd-heat-cell.is-now {
+    box-shadow: 0 0 0 1.8px #0f172a;
+}
+
+body.dark-mode .cd-heat-cell.is-l0 { background: #334155; color: #94a3b8; }
+body.dark-mode .cd-heat-cell.is-l1 { background: rgba(14, 165, 233, 0.45); color: #e0f2fe; }
+body.dark-mode .cd-heat-cell.is-l2 { background: rgba(245, 158, 11, 0.6); color: #fef3c7; }
+body.dark-mode .cd-heat-cell.is-l3 { background: rgba(234, 88, 12, 0.85); color: #ffffff; }
+body.dark-mode .cd-heat-cell.is-l4 { background: #ef4444; color: #ffffff; }
+body.dark-mode .cd-heat-cell.is-now {
+    box-shadow: 0 0 0 1.8px #f8fafc;
+}
+
 body.dark-mode .cd-pinned-note-bar {
     background: rgba(245, 158, 11, 0.14);
     border-bottom-color: rgba(251, 191, 36, 0.35);

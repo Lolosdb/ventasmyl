@@ -554,7 +554,7 @@ const MANUAL_SECTIONS = [
         intro: 'Es tu centro de control diario para saber en segundos cuánto llevas vendido este mes y qué tienes pendiente hoy.',
         items: [
             { label: 'Selector de mes (< HOY >)', text: 'Cambia de mes o vuelve rápidamente al mes actual pulsando HOY.' },
-            { label: 'Accesos rápidos', text: 'Abre Departamentos, Calendario (actividad diaria) y Notas visita. Al abrir la app, si hay recordatorios vencidos o de hoy, verás un aviso destacado para atenderlos.' },
+            { label: 'Accesos rápidos y aviso semanal', text: 'Abre Departamentos, Calendario (actividad diaria) y Notas visita. Al abrir la app, si hay recordatorios vencidos o de hoy, verás un aviso destacado. Además, cada semana aparece un aviso compacto con los clientes a los que les toca pedir según su ciclo habitual (con botones Ver lista y Ocultar hasta la próxima semana).' },
             { label: 'Tarjeta VENTAS DEL MES', text: 'Muestra el total acumulado, el progreso automático hacia tu objetivo mensual (tramos 3%, 4% y 5%) y la comparativa frente al mismo mes del año anterior.' },
             { label: 'Informe Completo', text: 'Botón en la barra superior que abre el Informe Estratégico (con vista previa y descarga en Excel). Se genera manualmente cuando tú quieras y admite rangos Desde/Hasta que cruzan de un año a otro.' },
             { label: 'Análisis del mes', text: 'Incluye ventas por semanas laborables, gráfico comparativo (Ant. vs Actual), clientes activos y alertas de tiendas VIP que llevan tiempo sin pedir.' }
@@ -602,7 +602,7 @@ const MANUAL_SECTIONS = [
         items: [
             { label: 'Pestañas y acciones rápidas', text: 'Alterna arriba entre Clientes y Posibles, crea un Nuevo Cliente, abre el radar Clientes Cerca o filtra por zona (Asturias, Cantabria, León, Galicia). Si hay cambios pendientes offline verás un aviso para subirlos a Drive.' },
             { label: 'Buscador inteligente', text: 'Localiza cualquier tienda por nombre, código o población mediante texto o dictado por voz.' },
-            { label: 'Ficha completa e historial por años', text: 'Consulta código, contacto, correo, NIF, horario y teléfonos (pulsa un dato para copiarlo); usa Cómo llegar, Llamar, Whatsapp o Mail, guarda nota fija o notas de visita con recordatorio y pulsa Nuevo pedido. En el Historial de Pedidos, el año en curso se muestra en blanco y cada año anterior aparece agrupado en su propio bloque de color suave (automático al cambiar de año) con su subtotal anual.' },
+            { label: 'Ficha completa e historial por años', text: 'Consulta código, contacto, correo, NIF, horario y teléfonos (pulsa un dato para copiarlo); usa Cómo llegar, Llamar, Whatsapp o Mail, guarda nota fija o notas de visita con recordatorio y pulsa Nuevo pedido. En el Historial de Pedidos ves el Calendario de Calor anual (Ene–Dic) con las fechas habituales repetidas en años anteriores y la próxima esperada; el año en curso se muestra en blanco y cada año anterior en su propio bloque de color suave con subtotal anual.' },
             { label: 'Captura GPS', text: 'Al crear o editar un cliente puedes guardar tu ubicación actual para situarlo con exactitud en el mapa y en las rutas.' }
         ],
         tip: 'Para importar un Excel de clientes o bajar/subir la lista de clientes a Google Drive, entra en ≡ → Backups → Clientes (Excel y Drive).'
@@ -629,11 +629,11 @@ const MANUAL_SECTIONS = [
         title: 'Alertas de Clientes',
         icon: 'notifications',
         tone: 'rose',
-        intro: 'Evita que tus clientes habituales se enfríen detectando quién lleva demasiado tiempo sin hacer pedido.',
+        intro: 'Detecta a qué clientes les toca hacer pedido usando su Calendario de Calor anual (fechas reales repetidas en varios años), o revisa el corte clásico de +45 días.',
         items: [
-            { label: 'Solo actividad del año en curso', text: 'Muestra los clientes con pedidos registrados en el año actual, ordenados de mayor a menor número de días desde su último pedido.' },
-            { label: 'Filtros rápidos', text: 'Alterna en un toque entre Todos, +45 días (prioritarios para contactar) y Al día.' },
-            { label: 'Acción directa', text: 'Busca por tienda, población o provincia (texto o voz), abre la ficha, llama o escribe por WhatsApp.' }
+            { label: 'Pestaña Les toca (calendario de calor)', text: 'Cruza los pedidos de 2022–actual sobre el calendario para encontrar las fechas habituales de cada cliente (ej. ~20 Ene, ~17 Mar, ~30 May). Muestra una tira de calor Ene–Dic (con el mes actual marcado) y agrupa en Atrasados (se pasó su fecha habitual), Esta semana (±7 días) y Próximos (incluye Fuera de temporada para no avisarte en invierno de clientes solo de verano), con filtro por comunidad.' },
+            { label: 'Pestaña +45 días (clásico)', text: 'Muestra los clientes con pedidos del año en curso ordenados de mayor a menor número de días desde su último pedido (Todos, +45 días y Al día).' },
+            { label: 'Acción directa', text: 'Busca por tienda, población o provincia (texto o voz), abre la ficha, llama o escribe por WhatsApp en un toque.' }
         ]
     },
     {

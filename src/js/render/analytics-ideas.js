@@ -1919,3 +1919,351 @@ window.closeIdeasQuickVisitModal = closeIdeasQuickVisitModal;
 window.selectIdeasVisitAlertOffset = selectIdeasVisitAlertOffset;
 window.confirmIdeasQuickVisit = confirmIdeasQuickVisit;
 window.matchesClientRegion = matchesRegion;
+window.analyzeClientPatterns = analyzeClientPatterns;
+
+// ─── CALENDARIO DE CALOR ANUAL POR CLIENTE (VENTANAS REALES) ───
+const HEAT_CUM_DAYS = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+const HEAT_MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const HEAT_MONTH_SHORT = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+const HEAT_MONTH_LETTER = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+
+function _heatDateToDOY(dateObj) {
+    const m = dateObj.getMonth();
+    const d = Math.min(dateObj.getDate(), HEAT_MONTH_DAYS[m]);
+    return HEAT_CUM_DAYS[m] + d; // 1..365
+}
+
+function _heatDOYToLabel(doy) {
+    let norm = ((Math.round(doy) - 1) % 365 + 365) % 365 + 1;
+    for (let m = 0; m < 12; m++) {
+        if (norm <= HEAT_MONTH_DAYS[m]) {
+            return `~${norm} ${HEAT_MONTH_SHORT[m]}`;
+        }
+        norm -= HEAT_MONTH_DAYS[m];
+    }
+    return '~1 Ene';
+}
+
+function _heatCircularDiff(fromDOY, toDOY) {
+    // distancia con signo en (-182..+183], positivo si toDOY está en el futuro respecto a fromDOY
+    let diff = toDOY - fromDOY;
+    if (diff > 182) diff -= 365;
+    if (diff < -182) diff += 365;
+    return diff;
+}
+
+function _heatCircularMeanDOY(doys) {
+    if (!doys.length) return 1;
+    let sinSum = 0;
+    let cosSum = 0;
+    doys.forEach(d => {
+        const angle = ((d - 1) / 365) * 2 * Math.PI;
+        sinSum += Math.sin(angle);
+        cosSum += Math.cos(angle);
+    });
+    let angle = Math.atan2(sinSum, cosSum);
+    if (angle < 0) angle += 2 * Math.PI;
+    return Math.round((angle / (2 * Math.PI)) * 365) + 1;
+}
+
+function computeClientHeatCalendar(rawOrders, todayDate = null) {
+    const today = todayDate ? new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate()) : getTodayLocalDate();
+    const todayDOY = _heatDateToDOY(today);
+    const currentMonth = today.getMonth();
+
+    const parsed = (rawOrders || [])
+        .map(o => ({
+            date: parseIdeasDate(o.dateISO || o.date),
+            amount: parseFloat(o.amount) || 0
+        }))
+        .filter(o => o.date !== null && o.amount > 0)
+        .sort((a, b) => a.date - b.date);
+
+    if (parsed.length === 0) return null;
+
+    const events = buildBuyingEvents(parsed);
+    const yearsSet = new Set(events.map(e => e.date.getFullYear()));
+    const totalYears = yearsSet.size;
+
+    // 1. Mapa de calor mensual (0..4) para los 12 meses
+    const monthYearSets = Array.from({ length: 12 }, () => new Set());
+    const monthEventCounts = Array(12).fill(0);
+    events.forEach(ev => {
+        const m = ev.date.getMonth();
+        monthYearSets[m].add(ev.date.getFullYear());
+        monthEventCounts[m] += 1;
+    });
+
+    const maxMonthEvents = Math.max(1, ...monthEventCounts);
+    const monthLevels = monthYearSets.map((ySet, m) => {
+        const yCnt = ySet.size;
+        if (yCnt === 0) return 0;
+        if (totalYears >= 2) {
+            const ratio = yCnt / totalYears;
+            const intensity = monthEventCounts[m] / maxMonthEvents;
+            if (yCnt >= 3 && (ratio >= 0.75 || intensity >= 0.65)) return 4;
+            if (yCnt >= 2 && (ratio >= 0.5 || intensity >= 0.45)) return 3;
+            if (yCnt >= 2) return 2;
+            return 1;
+        }
+        return monthEventCounts[m] >= 2 ? 2 : 1;
+    });
+
+    // 2. Ventanas habituales en el círculo de 365 días (solo si hay >= 2 años distintos)
+    const eventPoints = events.map(ev => ({
+        year: ev.date.getFullYear(),
+        doy: _heatDateToDOY(ev.date),
+        date: ev.date,
+        amount: ev.amount
+    }));
+
+    const lastOrderDate = parsed[parsed.length - 1].date;
+    const daysSinceLastOrder = Math.max(0, _diffDaysUTC(today, lastOrderDate));
+    const totalAmt = parsed.reduce((s, o) => s + o.amount, 0);
+    const avgAmount = totalAmt / parsed.length;
+
+    const windows = [];
+    if (totalYears >= 2) {
+        const WIN_RADIUS = 14;
+        const SUPPRESS_RADIUS = 26;
+        const scores = new Float32Array(366);
+        const yearCounts = new Uint8Array(366);
+
+        for (let d = 1; d <= 365; d++) {
+            const bestDistByYear = new Map();
+            for (let i = 0; i < eventPoints.length; i++) {
+                const ep = eventPoints[i];
+                const dist = Math.abs(_heatCircularDiff(d, ep.doy));
+                if (dist <= WIN_RADIUS) {
+                    const prev = bestDistByYear.get(ep.year);
+                    if (prev === undefined || dist < prev) {
+                        bestDistByYear.set(ep.year, dist);
+                    }
+                }
+            }
+            const yh = bestDistByYear.size;
+            yearCounts[d] = yh;
+            if (yh >= 2) {
+                let s = yh * 10;
+                bestDistByYear.forEach(dist => { s += (WIN_RADIUS - dist) / WIN_RADIUS; });
+                scores[d] = s;
+            }
+        }
+
+        // Selección de picos locales separados >= 26 días
+        const used = new Uint8Array(366);
+        for (let iter = 0; iter < 8; iter++) {
+            let bestD = 0;
+            let bestScore = 0;
+            for (let d = 1; d <= 365; d++) {
+                if (!used[d] && scores[d] > bestScore) {
+                    bestScore = scores[d];
+                    bestD = d;
+                }
+            }
+            if (!bestD) break;
+
+            // Recoger eventos reales dentro de la ventana del pico para calcular la fecha media exacta
+            const hitPoints = eventPoints.filter(ep => Math.abs(_heatCircularDiff(bestD, ep.doy)) <= WIN_RADIUS);
+            const hitYears = new Set(hitPoints.map(ep => ep.year));
+            const meanDOY = _heatCircularMeanDOY(hitPoints.map(ep => ep.doy));
+            const avgOrders = hitYears.size > 0 ? hitPoints.length / hitYears.size : 1;
+
+            windows.push({
+                doy: meanDOY,
+                label: _heatDOYToLabel(meanDOY),
+                yearsHit: hitYears.size,
+                totalYears,
+                avgOrders: Math.round(avgOrders * 10) / 10
+            });
+
+            for (let d = 1; d <= 365; d++) {
+                if (Math.abs(_heatCircularDiff(bestD, d)) <= SUPPRESS_RADIUS) {
+                    used[d] = 1;
+                }
+            }
+        }
+        windows.sort((a, b) => a.doy - b.doy);
+    }
+
+    // 3. Evaluar estado de HOY usando el calendario de calor (si hay ventanas confirmadas)
+    let mode = 'ciclo';
+    let dueStatus = 'ok';
+    let daysUntil = 999;
+    let statusBadge = '';
+    let activeWindow = null;
+    let nextWindow = null;
+    let isOffSeason = false;
+
+    if (windows.length > 0) {
+        mode = 'calendario';
+
+        // ¿Hay alguna ventana que pasó hace 1..28 días sin pedido reciente en esa ventana?
+        let missedWin = null;
+        let missedAgo = 0;
+        let weekWin = null;
+        let weekAhead = 999;
+
+        windows.forEach(w => {
+            const diff = _heatCircularDiff(todayDOY, w.doy);
+            if (diff < 0 && diff >= -28) {
+                const daysAgo = Math.abs(diff);
+                // ¿Ya pidió en esta ventana? (pedido en los últimos daysAgo + 16 días)
+                const covered = daysSinceLastOrder <= (daysAgo + 16);
+                if (!covered && (!missedWin || daysAgo < missedAgo)) {
+                    missedWin = w;
+                    missedAgo = daysAgo;
+                }
+            } else if (diff >= 0 && diff <= 7) {
+                // ¿Ya se adelantó y pidió para esta ventana?
+                const covered = daysSinceLastOrder <= 14;
+                if (!covered && diff < weekAhead) {
+                    weekWin = w;
+                    weekAhead = diff;
+                }
+            }
+        });
+
+        // Próxima ventana futura más cercana
+        let bestFwd = 400;
+        windows.forEach(w => {
+            const diff = _heatCircularDiff(todayDOY, w.doy);
+            const fwd = diff >= 0 ? diff : diff + 365;
+            if (fwd > 0 && fwd < bestFwd) {
+                bestFwd = fwd;
+                nextWindow = w;
+            }
+        });
+        if (!nextWindow) nextWindow = windows[0];
+
+        if (missedWin) {
+            dueStatus = 'overdue';
+            activeWindow = missedWin;
+            daysUntil = -missedAgo;
+            statusBadge = `Atrasado +${missedAgo}d · ${missedWin.label}`;
+        } else if (weekWin) {
+            dueStatus = 'week';
+            activeWindow = weekWin;
+            daysUntil = weekAhead;
+            statusBadge = weekAhead === 0 ? `Toca hoy · ${weekWin.label}` : `Toca en ~${weekAhead}d · ${weekWin.label}`;
+        } else {
+            dueStatus = 'ok';
+            activeWindow = nextWindow;
+            daysUntil = bestFwd < 400 ? bestFwd : 30;
+            isOffSeason = monthLevels[currentMonth] === 0 && daysUntil > 21;
+            statusBadge = isOffSeason
+                ? `Fuera temp. · Próx. ${nextWindow.label}`
+                : `Próx. ${nextWindow.label} (en ~${daysUntil}d)`;
+        }
+    } else {
+        // Respaldo para clientes con < 2 años de histórico: usar ciclo en días
+        const gaps = [];
+        for (let i = 1; i < events.length; i++) {
+            const d = _diffDaysUTC(events[i].date, events[i - 1].date);
+            if (d >= 3) gaps.push(d);
+        }
+        const cycle = gaps.length > 0
+            ? Math.max(10, Math.round(computeMedian(gaps)))
+            : (avgAmount >= 600 ? 75 : 90);
+        daysUntil = cycle - daysSinceLastOrder;
+        if (daysUntil < 0) {
+            dueStatus = 'overdue';
+            statusBadge = `Atrasado +${Math.abs(daysUntil)}d · est. ~${cycle}d`;
+        } else if (daysUntil <= 7) {
+            dueStatus = 'week';
+            statusBadge = daysUntil === 0 ? `Toca hoy · est. ~${cycle}d` : `En ~${daysUntil}d · est. ~${cycle}d`;
+        } else {
+            dueStatus = 'ok';
+            statusBadge = `En ~${daysUntil}d · est. ~${cycle}d`;
+        }
+    }
+
+    return {
+        mode,
+        totalYears,
+        orderCount: parsed.length,
+        avgAmount,
+        lastOrderDate,
+        daysSinceLastOrder,
+        currentMonth,
+        monthLevels,
+        monthLetters: HEAT_MONTH_LETTER,
+        windows,
+        activeWindow,
+        nextWindow,
+        dueStatus,
+        daysUntil,
+        isOffSeason,
+        statusBadge
+    };
+}
+
+window.computeClientHeatCalendar = computeClientHeatCalendar;
+
+/**
+ * Helper compartido para Alertas ("Les toca"), Ficha de Cliente y aviso semanal en Dash.
+ * Basado en el Calendario de Calor anual (fechas reales repetidas en >= 2 años).
+ */
+window.computeDueCycleSummary = function(clients, orders) {
+    if (!Array.isArray(clients) || !Array.isArray(orders)) return { all: [], overdue: [], thisWeek: [], upcoming: [] };
+    const lookup = dataManager.buildClientLookup(clients);
+    const ordersByCode = new Map();
+
+    (orders || []).forEach(o => {
+        const amt = parseFloat(o && o.amount) || 0;
+        if (amt <= 0) return;
+        const c = dataManager.resolveClientForOrder(o, lookup);
+        if (!c || !c.code) return;
+        const code = String(c.code).trim();
+        if (!ordersByCode.has(code)) ordersByCode.set(code, []);
+        ordersByCode.get(code).push(o);
+    });
+
+    const today = getTodayLocalDate();
+    const active = [];
+
+    (clients || []).forEach(c => {
+        if (!c || !c.code) return;
+        const code = String(c.code).trim();
+        const cOrders = ordersByCode.get(code) || [];
+        if (cOrders.length === 0) return;
+
+        const heat = computeClientHeatCalendar(cOrders, today);
+        if (!heat || heat.daysSinceLastOrder > 548) return; // ignorar clientes inactivos > 18 meses
+
+        active.push({
+            code,
+            name: c.name || 'Sin nombre',
+            province: c.province || '',
+            location: c.location || '',
+            phone: c.phone || c.phone2 || '',
+            hasNotes: Boolean(c.notes && String(c.notes).trim().length > 0),
+            lastOrderDate: heat.lastOrderDate,
+            lastAmount: heat.avgAmount || 0,
+            orderCount: heat.orderCount,
+            daysSince: heat.daysSinceLastOrder,
+            daysUntil: heat.daysUntil,
+            dueStatus: heat.dueStatus,
+            isOffSeason: heat.isOffSeason,
+            mode: heat.mode,
+            totalYears: heat.totalYears,
+            statusBadge: heat.statusBadge,
+            monthLevels: heat.monthLevels,
+            currentMonth: heat.currentMonth,
+            windows: heat.windows,
+            activeWindow: heat.activeWindow
+        });
+    });
+
+    const overdue = active
+        .filter(x => x.dueStatus === 'overdue')
+        .sort((a, b) => a.daysUntil - b.daysUntil); // más atrasados primero
+    const thisWeek = active
+        .filter(x => x.dueStatus === 'week')
+        .sort((a, b) => a.daysUntil - b.daysUntil);
+    const upcoming = active
+        .filter(x => x.dueStatus === 'ok')
+        .sort((a, b) => a.daysUntil - b.daysUntil);
+
+    return { all: [...overdue, ...thisWeek, ...upcoming], overdue, thisWeek, upcoming };
+};

@@ -516,6 +516,37 @@ async function openClientDetailModal(clientCode) {
         clientOrders.reduce((sum, o) => sum + (parseFloat(o.amount) || 0), 0)
     ).toLocaleString('de-DE') + ' €';
 
+    // Calendario de calor anual (fechas habituales aprendidas en los últimos años)
+    let cycleStripHtml = '';
+    if (clientOrders.length >= 2 && typeof window.computeClientHeatCalendar === 'function') {
+        try {
+            const heat = window.computeClientHeatCalendar(clientOrders);
+            if (heat) {
+                const stripTone = heat.dueStatus === 'overdue' ? 'is-overdue' : (heat.dueStatus === 'week' ? 'is-week' : '');
+                const heatCellsHtml = heat.monthLevels.map((lvl, mIdx) => `
+                    <span class="cd-heat-cell is-l${lvl}${mIdx === heat.currentMonth ? ' is-now' : ''}" title="${['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'][mIdx]}">
+                        ${heat.monthLetters[mIdx]}
+                    </span>
+                `).join('');
+                const windowsText = heat.windows && heat.windows.length > 0
+                    ? `Fechas habituales: ${heat.windows.slice(0, 5).map(w => w.label).join(' · ')}`
+                    : `Aprendiendo fechas habituales (${heat.totalYears} año${heat.totalYears === 1 ? '' : 's'} de datos)`;
+                cycleStripHtml = `
+                    <div class="cd-cycle-strip ${stripTone}">
+                        <div class="cd-cycle-main">
+                            <span class="material-icons-round">calendar_month</span>
+                            <span><strong>${heat.statusBadge}</strong> · Últ. hace ${heat.daysSinceLastOrder}d</span>
+                        </div>
+                        <div class="cd-heat-grid" aria-label="Calendario de calor anual de compras">${heatCellsHtml}</div>
+                        <div class="cd-cycle-sub">${windowsText}</div>
+                    </div>
+                `;
+            }
+        } catch (err) {
+            console.warn('No se pudo calcular el calendario de calor del cliente:', err);
+        }
+    }
+
     let historyHtml = '';
     if (clientOrders.length === 0) {
         historyHtml = '<p class="cd-empty-history">Sin pedidos registrados todavía</p>';
@@ -780,6 +811,7 @@ async function openClientDetailModal(clientCode) {
                         </div>
                     </div>
                 </div>
+                ${cycleStripHtml}
                 <div class="cd-history-scroll">
                     ${historyHtml}
                 </div>
