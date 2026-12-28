@@ -15,11 +15,140 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <style>
-        @keyframes splashPulse {
-            0%, 100% { transform: scale(1); filter: brightness(1); }
-            50% { transform: scale(1.05); filter: brightness(1.1); }
+        #splash-screen, #splash-screen * { box-sizing: border-box; }
+        #splash-screen {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            background: #f8fafc;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+            overflow: hidden;
+            z-index: 9999;
+            font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+            transition: opacity 0.45s ease, visibility 0.45s ease;
         }
-        .splash-hidden { opacity: 0 !important; visibility: hidden !important; }
+        #splash-screen .splash-top {
+            width: 120%;
+            height: 42vh;
+            max-height: 360px;
+            min-height: 220px;
+            flex-shrink: 0;
+            background: linear-gradient(155deg, #009ee3 0%, #0284c7 100%);
+            border-radius: 0 0 50% 50% / 0 0 46px 46px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+            padding-top: calc(56px + env(safe-area-inset-top, 0px));
+            box-shadow: 0 10px 26px rgba(2, 132, 199, 0.22);
+        }
+        #splash-screen .splash-top-tag {
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 2.2px;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, 0.88);
+            animation: splashFadeUp 0.45s ease both;
+        }
+        #splash-screen .splash-icon-card {
+            width: 108px;
+            height: 108px;
+            border-radius: 26px;
+            background: #ffffff;
+            padding: 5px;
+            margin-top: -54px;
+            position: relative;
+            z-index: 2;
+            flex-shrink: 0;
+            box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16);
+            animation: splashEnterPop 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        #splash-screen .splash-icon-card img {
+            width: 100%;
+            height: 100%;
+            border-radius: 21px;
+            display: block;
+            object-fit: cover;
+        }
+        #splash-screen .splash-text {
+            margin-top: 22px;
+            text-align: center;
+            padding: 0 24px;
+            animation: splashFadeUp 0.5s ease 0.16s both;
+        }
+        #splash-screen .splash-title {
+            font-size: 26px;
+            font-weight: 700;
+            letter-spacing: -0.5px;
+            line-height: 1.15;
+            color: #0f172a;
+        }
+        #splash-screen .splash-subtitle {
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 2.4px;
+            text-transform: uppercase;
+            color: #0284c7;
+            margin-top: 6px;
+        }
+        #splash-screen .splash-loader-wrap {
+            margin-top: auto;
+            padding-bottom: calc(44px + env(safe-area-inset-bottom, 0px));
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+            animation: splashFadeUp 0.5s ease 0.24s both;
+        }
+        #splash-screen .splash-bar-track {
+            width: 112px;
+            height: 4px;
+            border-radius: 999px;
+            overflow: hidden;
+            background: rgba(14, 165, 233, 0.18);
+        }
+        #splash-screen .splash-bar-thumb {
+            width: 45%;
+            height: 100%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #0284c7, #22c55e);
+            animation: splashSlideBar 1.3s ease-in-out infinite;
+        }
+        #splash-screen .splash-loader-label {
+            font-size: 11px;
+            font-weight: 600;
+            color: #64748b;
+            letter-spacing: 0.2px;
+        }
+        @keyframes splashEnterPop {
+            0% { opacity: 0; transform: scale(0.86) translateY(12px); }
+            100% { opacity: 1; transform: scale(1) translateY(0); }
+        }
+        @keyframes splashFadeUp {
+            0% { opacity: 0; transform: translateY(10px); }
+            100% { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes splashSlideBar {
+            0% { transform: translateX(-100%); }
+            100% { transform: translateX(225%); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #splash-screen .splash-top-tag,
+            #splash-screen .splash-icon-card,
+            #splash-screen .splash-text,
+            #splash-screen .splash-loader-wrap,
+            #splash-screen .splash-bar-thumb {
+                animation: none;
+            }
+            #splash-screen .splash-bar-thumb {
+                width: 100%;
+            }
+        }
+        .splash-hidden { opacity: 0 !important; visibility: hidden !important; pointer-events: none; }
     </style>
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -59,10 +188,23 @@
 </head>
 
 <body>
-    <!-- Splash Screen -->
-    <div id="splash-screen" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #ffffff; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 9999; transition: opacity 0.5s ease, visibility 0.5s;">
-        <div style="width: 280px; height: 280px; position: relative;">
-            <img src="src/assets/splash_logo.png" alt="Logo" style="width: 100%; height: 100%; object-fit: contain; animation: splashPulse 2s infinite ease-in-out;">
+    <!-- Splash Screen (Propuesta F · Bicolor Fintech) -->
+    <div id="splash-screen" role="status" aria-label="Cargando App Ventas">
+        <div class="splash-top">
+            <span class="splash-top-tag">Gestión Comercial</span>
+        </div>
+        <div class="splash-icon-card">
+            <img src="src/assets/icon.png" alt="App Ventas">
+        </div>
+        <div class="splash-text">
+            <div class="splash-title">App Ventas</div>
+            <div class="splash-subtitle">Lolo Serantes</div>
+        </div>
+        <div class="splash-loader-wrap">
+            <div class="splash-bar-track">
+                <div class="splash-bar-thumb"></div>
+            </div>
+            <span class="splash-loader-label">Preparando tus datos</span>
         </div>
     </div>
 
@@ -78,7 +220,7 @@
     <script src="src/js/db.js?v=10.1"></script>
     <script src="src/js/data-manager.js?v=10.4"></script>
     <!-- Render Modules -->
-    <script src="src/js/render/common.js?v=10.14"></script>
+    <script src="src/js/render/common.js?v=10.15"></script>
     <script src="src/js/render/dashboard.js?v=10.6"></script>
     <script src="src/js/render/pedidos.js?v=10.5"></script>
     <script src="src/js/render/clientes.js?v=10.11"></script>

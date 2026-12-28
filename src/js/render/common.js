@@ -714,7 +714,7 @@ const MANUAL_SECTIONS = [
             { label: 'WhatsApp y Correo', text: 'Elige tu app preferida (WhatsApp Business, Personal o Preguntar; Predeterminada, Gmail, Outlook o Preguntar) y guarda tu correo de trabajo opcional.' },
             { label: 'Servidor Google Drive y Token', text: 'Configura la URL de Apps Script, añade una Clave secreta (Token opcional) si usas API_SECRET en tu script y comprueba el acceso con Probar enlace.' },
             { label: 'Años Comerciales', text: 'Consulta los ejercicios activos, añade años nuevos con Añadir y genera cuando quieras el archivo Resumen Anual a Drive.' },
-            { label: 'Modo Offline / PWA y actualización', text: 'Instala la app en la pantalla de inicio para usarla a pantalla completa y sin cobertura. Cuando haya mejoras publicadas verás el aviso Nueva versión disponible con el botón Actualizar.' }
+            { label: 'Modo Offline / PWA y actualización', text: 'Instala la app en la pantalla de inicio para usarla a pantalla completa (con pantalla de arranque bicolor App Ventas) y sin cobertura. Cuando haya mejoras publicadas verás el aviso Nueva versión disponible con el botón Actualizar.' }
         ],
         tip: 'Pulsa Actualizar cuando veas el aviso de nueva versión para cargar siempre las últimas mejoras sin perder tus datos guardados en el móvil.'
     }
