@@ -1691,6 +1691,21 @@ body.dark-mode .pro-zone-btn.is-active {
     min-width: 0;
 }
 
+.cd-client-code-top {
+    display: inline-block;
+    font-size: 13px;
+    font-weight: 800;
+    color: rgba(255, 255, 255, 0.95);
+    background: rgba(255, 255, 255, 0.18);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 999px;
+    padding: 2px 10px;
+    line-height: 1.25;
+    letter-spacing: 0.4px;
+    margin-bottom: 5px;
+    font-variant-numeric: tabular-nums;
+}
+
 .cd-client-name {
     margin: 0;
     font-size: 21.5px;
@@ -1787,19 +1802,20 @@ body.dark-mode .pro-zone-btn.is-active {
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 16px;
-    padding: 12px 10px 12px 12px;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 72px;
-    gap: 8px;
-    align-items: start;
+    padding: 12px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    align-items: stretch;
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
 }
 
 .cd-info-list {
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 0;
     min-width: 0;
+    width: 100%;
 }
 
 .cd-info-item {
@@ -1807,6 +1823,19 @@ body.dark-mode .pro-zone-btn.is-active {
     align-items: flex-start;
     gap: 9px;
     min-width: 0;
+    padding: 6px 0;
+}
+
+.cd-info-item + .cd-info-item {
+    border-top: 1px solid #f1f5f9;
+}
+
+.cd-info-item:first-child {
+    padding-top: 1px;
+}
+
+.cd-info-item:last-child {
+    padding-bottom: 1px;
 }
 
 .cd-info-icon {
@@ -1910,12 +1939,92 @@ body.dark-mode .pro-zone-btn.is-active {
     background: #25d366;
 }
 
-/* Rail vertical derecho de acciones corporativas */
-.cd-action-rail {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
+.cd-phones-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
+    width: 100%;
+    margin-bottom: 2px;
+}
+
+.cd-phone-pill {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 36px;
+    padding: 5px 6px;
+    border-radius: 10px;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    color: #0f172a;
+    width: 100%;
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.cd-phone-pill.is-primary {
+    background: #f0f9ff;
+    border-color: #bae6fd;
+}
+
+.cd-phone-pill-ic {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 20px;
+    height: 18px;
+    color: #475569;
+}
+
+.cd-phone-pill.is-primary .cd-phone-pill-ic {
+    color: #0284c7;
+}
+
+.cd-phone-pill-ic .material-icons-round {
+    font-size: 16px !important;
+}
+
+.cd-phone-num-badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    width: 12px;
+    height: 12px;
+    border-radius: 999px;
+    background: #64748b;
+    color: #ffffff;
+    font-size: 8px;
+    font-weight: 900;
+    line-height: 12px;
+    text-align: center;
+}
+
+.cd-phone-pill.is-primary .cd-phone-num-badge {
+    background: #0284c7;
+}
+
+.cd-phone-pill-val {
+    font-size: 12.5px;
+    font-weight: 800;
+    line-height: 1.1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Fila horizontal inferior de acciones corporativas reales */
+.cd-action-rail {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: start;
+    justify-items: center;
+    gap: 6px;
+    width: 100%;
+    padding-top: 11px;
+    border-top: 1px solid #e2e8f0;
 }
 
 .cd-action-btn {
@@ -1992,8 +2101,9 @@ body.dark-mode .pro-zone-btn.is-active {
     flex-direction: column;
     gap: 6px;
     padding-bottom: 8px;
-    margin-bottom: 4px;
+    margin-bottom: 6px;
     border-bottom: 1px solid #f1f5f9;
+    flex-shrink: 0;
 }
 
 .cd-history-title {
@@ -2004,7 +2114,7 @@ body.dark-mode .pro-zone-btn.is-active {
 
 .cd-history-summary {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
 }
 
@@ -2013,11 +2123,14 @@ body.dark-mode .pro-zone-btn.is-active {
     align-items: center;
     justify-content: center;
     gap: 4px;
-    padding: 5px 8px;
+    padding: 6px 8px;
+    min-height: 28px;
     border-radius: 9px;
     font-size: 11px;
     line-height: 1.2;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-variant-numeric: tabular-nums;
 }
 
@@ -2708,8 +2821,29 @@ body.dark-mode .cd-notes-textarea {
 body.dark-mode .cd-history-head,
 body.dark-mode .cd-history-row,
 body.dark-mode .cd-notes-toolbar,
-body.dark-mode .pro-section-head {
+body.dark-mode .pro-section-head,
+body.dark-mode .cd-info-item + .cd-info-item,
+body.dark-mode .cd-action-rail {
     border-color: #334155;
+}
+
+body.dark-mode .cd-phone-pill {
+    background: #0f172a;
+    border-color: #334155;
+    color: #f1f5f9;
+}
+
+body.dark-mode .cd-phone-pill.is-primary {
+    background: rgba(2, 132, 199, 0.16);
+    border-color: rgba(56, 189, 248, 0.38);
+}
+
+body.dark-mode .cd-phone-pill-ic {
+    color: #94a3b8;
+}
+
+body.dark-mode .cd-phone-pill.is-primary .cd-phone-pill-ic {
+    color: #38bdf8;
 }
 
 body.dark-mode .cd-history-year-header,
@@ -2825,24 +2959,58 @@ body.dark-mode .cd-cycle-strip.is-week {
     color: #64748b;
 }
 
-.cd-heat-cell.is-l0 { background: rgba(148, 163, 184, 0.22); color: #64748b; }
-.cd-heat-cell.is-l1 { background: #bae6fd; color: #075985; }
-.cd-heat-cell.is-l2 { background: #fde68a; color: #92400e; }
-.cd-heat-cell.is-l3 { background: #fb923c; color: #ffffff; }
-.cd-heat-cell.is-l4 { background: #ef4444; color: #ffffff; }
+.cd-heat-cell.is-l0 { background: #e5e7eb; color: #64748b; }
+.cd-heat-cell.is-l1 { background: #7dd3fc; color: #0c4a6e; }
+.cd-heat-cell.is-l2 { background: #86efac; color: #14532d; }
+.cd-heat-cell.is-l3 { background: #16a34a; color: #ffffff; }
 
 .cd-heat-cell.is-now {
     box-shadow: 0 0 0 1.8px #0f172a;
 }
 
+.cd-heat-legend {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    margin: 2px 0 3px;
+    font-size: 9.5px;
+    font-weight: 700;
+    opacity: 0.9;
+    flex-wrap: nowrap;
+}
+
+.cd-heat-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+}
+
+.cd-hl-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    flex-shrink: 0;
+}
+
+.cd-hl-dot.is-l0 { background: #e5e7eb; border: 1px solid #cbd5e1; }
+.cd-hl-dot.is-l1 { background: #7dd3fc; }
+.cd-hl-dot.is-l2 { background: #86efac; }
+.cd-hl-dot.is-l3 { background: #16a34a; }
+
 body.dark-mode .cd-heat-cell.is-l0 { background: #334155; color: #94a3b8; }
-body.dark-mode .cd-heat-cell.is-l1 { background: rgba(14, 165, 233, 0.45); color: #e0f2fe; }
-body.dark-mode .cd-heat-cell.is-l2 { background: rgba(245, 158, 11, 0.6); color: #fef3c7; }
-body.dark-mode .cd-heat-cell.is-l3 { background: rgba(234, 88, 12, 0.85); color: #ffffff; }
-body.dark-mode .cd-heat-cell.is-l4 { background: #ef4444; color: #ffffff; }
+body.dark-mode .cd-heat-cell.is-l1 { background: #0284c7; color: #e0f2fe; }
+body.dark-mode .cd-heat-cell.is-l2 { background: #4ade80; color: #052e16; }
+body.dark-mode .cd-heat-cell.is-l3 { background: #16a34a; color: #ffffff; }
 body.dark-mode .cd-heat-cell.is-now {
     box-shadow: 0 0 0 1.8px #f8fafc;
 }
+body.dark-mode .cd-hl-dot.is-l0 { background: #334155; border-color: #475569; }
+body.dark-mode .cd-hl-dot.is-l1 { background: #0284c7; }
+body.dark-mode .cd-hl-dot.is-l2 { background: #4ade80; }
+body.dark-mode .cd-hl-dot.is-l3 { background: #16a34a; }
 
 body.dark-mode .cd-pinned-note-bar {
     background: rgba(245, 158, 11, 0.14);

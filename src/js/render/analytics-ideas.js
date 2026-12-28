@@ -202,6 +202,7 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
     const patterns = [];
 
     (clients || []).forEach(client => {
+        if (typeof window.isPlaceholderClient === 'function' && window.isPlaceholderClient(client)) return;
         const hasCode = client.code !== undefined && client.code !== null && String(client.code).trim() !== '';
         const codeKey = hasCode ? `code_${String(client.code).trim()}` : '';
         const nameKey = normalizeTextKey(client.name) ? `shop_${normalizeTextKey(client.name)}` : '';
@@ -1483,15 +1484,22 @@ function renderIdeasPlanResults(plan, allScoredPatterns = [], mode = 'priority')
                     </div>
                     ${day.subzone ? `<p class="ideas-day-subzone">${escapeIdeasHtml(day.subzone)}</p>` : ''}
                     <div class="ideas-day-header-actions">
-                        ${hasAnyGps ? `
-                        <button type="button" class="ideas-header-btn ideas-maps-route-btn" onclick="openIdeasDayGoogleMaps(${day.dayNumber})">
-                            <span class="material-icons-round">directions</span>
-                            <span>Ruta Maps</span>
-                        </button>` : ''}
-                        <button type="button" class="ideas-header-btn ideas-share-btn" onclick="shareIdeasDayRoute(${day.dayNumber})">
-                            <span class="material-icons-round">share</span>
-                            <span>WhatsApp</span>
-                        </button>
+                        ${hasAnyGps ? window.renderCorpActionBtn({
+                            type: 'maps',
+                            onclick: `openIdeasDayGoogleMaps(${day.dayNumber})`,
+                            label: 'Ruta Maps',
+                            title: 'Abrir ruta completa en Google Maps',
+                            compact: true,
+                            extraClass: 'ideas-day-corp-btn'
+                        }) : ''}
+                        ${window.renderCorpActionBtn({
+                            type: 'whatsapp',
+                            onclick: `shareIdeasDayRoute(${day.dayNumber})`,
+                            label: 'WhatsApp',
+                            title: 'Compartir ruta por WhatsApp',
+                            compact: true,
+                            extraClass: 'ideas-day-corp-btn'
+                        })}
                     </div>
                 </div>
 
@@ -1997,14 +2005,14 @@ function computeClientHeatCalendar(rawOrders, todayDate = null) {
     const maxMonthEvents = Math.max(1, ...monthEventCounts);
     const monthLevels = monthYearSets.map((ySet, m) => {
         const yCnt = ySet.size;
-        if (yCnt === 0) return 0;
+        if (yCnt === 0) return 0; // Poco probable
         if (totalYears >= 2) {
             const ratio = yCnt / totalYears;
             const intensity = monthEventCounts[m] / maxMonthEvents;
-            if (yCnt >= 3 && (ratio >= 0.75 || intensity >= 0.65)) return 4;
-            if (yCnt >= 2 && (ratio >= 0.5 || intensity >= 0.45)) return 3;
-            if (yCnt >= 2) return 2;
-            return 1;
+            if (yCnt >= 3 && (ratio >= 0.65 || intensity >= 0.6)) return 3; // Siempre
+            if (yCnt >= 2 && (ratio >= 0.4 || intensity >= 0.35)) return 2; // Muy probable
+            if (yCnt >= 2) return 2; // Muy probable
+            return 1; // Probable
         }
         return monthEventCounts[m] >= 2 ? 2 : 1;
     });
@@ -2224,6 +2232,7 @@ window.computeDueCycleSummary = function(clients, orders) {
 
     (clients || []).forEach(c => {
         if (!c || !c.code) return;
+        if (typeof window.isPlaceholderClient === 'function' && window.isPlaceholderClient(c)) return;
         const code = String(c.code).trim();
         const cOrders = ordersByCode.get(code) || [];
         if (cOrders.length === 0) return;

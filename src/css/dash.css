@@ -1503,6 +1503,14 @@
     position: relative;
 }
 
+.dash-chart-canvas-box canvas,
+.dash-chart-yaxis canvas {
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+}
+
 .dash-chart-swipe-hint {
     margin-top: 6px;
     align-items: center;

@@ -470,32 +470,37 @@
 .diag-zone-minis {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
+    gap: 8px;
     background: #f8fafc;
-    border-radius: 10px;
-    padding: 7px 6px;
+    border-radius: 12px;
+    padding: 10px 8px;
     text-align: center;
-    font-size: 11px;
+    font-size: 12.5px;
 }
 
 .diag-zone-minis span {
     display: block;
     color: #64748b;
-    font-weight: 700;
+    font-weight: 800;
+    line-height: 1.2;
 }
 
 .diag-zone-minis strong {
-    display: inline;
+    display: block;
     color: #0f172a;
-    font-size: 12px;
+    font-size: 17px;
     font-weight: 900;
+    line-height: 1.2;
+    margin-top: 2px;
     font-variant-numeric: tabular-nums;
 }
 
 .diag-mini-delta {
     display: block;
-    font-size: 10px;
+    font-size: 13px;
     font-weight: 800;
+    line-height: 1.2;
+    margin-top: 2px;
     font-variant-numeric: tabular-nums;
 }
 
@@ -737,17 +742,25 @@
 
 .diag-ht-val {
     display: block;
-    font-size: 20px;
+    font-size: 22px;
     font-weight: 900;
     color: #0f172a;
-    margin: 3px 0 1px;
+    margin: 3px 0 2px;
     font-variant-numeric: tabular-nums;
 }
 
 .diag-ht-sub {
-    font-size: 11px;
+    display: block;
+    font-size: 13.5px;
     font-weight: 700;
     color: #64748b;
+    line-height: 1.25;
+}
+
+.diag-ht-sub .diag-mini-delta {
+    font-size: 13.5px;
+    font-weight: 900;
+    margin-top: 2px;
 }
 
 /* Pestañas clientes clave */

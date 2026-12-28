@@ -517,8 +517,9 @@ async function openClientDetailModal(clientCode) {
     ).toLocaleString('de-DE') + ' €';
 
     // Calendario de calor anual (fechas habituales aprendidas en los últimos años)
+    const isTempPlaceholder = typeof window.isPlaceholderClient === 'function' && window.isPlaceholderClient(client);
     let cycleStripHtml = '';
-    if (clientOrders.length >= 2 && typeof window.computeClientHeatCalendar === 'function') {
+    if (!isTempPlaceholder && clientOrders.length >= 2 && typeof window.computeClientHeatCalendar === 'function') {
         try {
             const heat = window.computeClientHeatCalendar(clientOrders);
             if (heat) {
@@ -529,7 +530,7 @@ async function openClientDetailModal(clientCode) {
                     </span>
                 `).join('');
                 const windowsText = heat.windows && heat.windows.length > 0
-                    ? `Fechas habituales: ${heat.windows.slice(0, 5).map(w => w.label).join(' · ')}`
+                    ? `Fechas habituales: ${heat.windows.map(w => w.label).join(' · ')}`
                     : `Aprendiendo fechas habituales (${heat.totalYears} año${heat.totalYears === 1 ? '' : 's'} de datos)`;
                 cycleStripHtml = `
                     <div class="cd-cycle-strip ${stripTone}">
@@ -538,6 +539,12 @@ async function openClientDetailModal(clientCode) {
                             <span><strong>${heat.statusBadge}</strong> · Últ. hace ${heat.daysSinceLastOrder}d</span>
                         </div>
                         <div class="cd-heat-grid" aria-label="Calendario de calor anual de compras">${heatCellsHtml}</div>
+                        <div class="cd-heat-legend">
+                            <span><i class="cd-hl-dot is-l0"></i>Poco prob.</span>
+                            <span><i class="cd-hl-dot is-l1"></i>Probable</span>
+                            <span><i class="cd-hl-dot is-l2"></i>Muy prob.</span>
+                            <span><i class="cd-hl-dot is-l3"></i>Siempre</span>
+                        </div>
                         <div class="cd-cycle-sub">${windowsText}</div>
                     </div>
                 `;
@@ -645,15 +652,12 @@ async function openClientDetailModal(clientCode) {
         <!-- CABECERA COMPACTA -->
         <div class="cd-header">
             <div class="cd-header-left">
+                <div class="cd-client-code-top">${escapeClientHtml(client.code || '---')}</div>
                 <h2 class="cd-client-name">${escapeClientHtml(client.name || 'Sin Nombre')}</h2>
                 <div class="cd-contact-person">${escapeClientHtml(client.contact || 'Sin persona de contacto')}</div>
                 <div class="cd-contact-sub">Persona de contacto</div>
             </div>
             <div class="cd-header-right">
-                <div class="cd-code-block">
-                    <div class="cd-client-code">${escapeClientHtml(client.code || '---')}</div>
-                    <div class="cd-code-sub">Código de cliente</div>
-                </div>
                 <button type="button" class="cd-header-close-btn" onclick="closeClientDetailModal()" title="Cerrar ficha" aria-label="Cerrar ficha">
                     <span class="material-icons-round">close</span>
                 </button>
@@ -724,23 +728,24 @@ async function openClientDetailModal(clientCode) {
                     <div class="cd-info-item">
                         <span class="material-icons-round cd-info-icon">call</span>
                         <div class="cd-info-text">
-                            ${hasPhone1
-                                ? `<button type="button" class="cd-info-value cd-copyable" data-copy-val="${escapeClientHtml(cleanPhone1)}" onclick="copyClientField(this.dataset.copyVal, 'Teléfono', this)" title="Pulsa para copiar">${escapeClientHtml(client.phone)}</button>`
-                                : `<span class="cd-info-value cd-muted">${client.phone ? escapeClientHtml(client.phone) : '---'}</span>`}
-                            <span class="cd-info-label">Teléfono</span>
-                            ${hasPhone2 ? `
-                            <div class="cd-secondary-phone-row">
-                                <button type="button" class="cd-secondary-phone-link cd-copyable" data-copy-val="${escapeClientHtml(cleanPhone2)}" onclick="copyClientField(this.dataset.copyVal, 'Teléfono 2', this)" title="Pulsa para copiar">
-                                    Alt: ${escapeClientHtml(client.phone2)}
-                                </button>
-                                <button type="button" class="cd-mini-comm-btn cd-mini-call" data-tel-val="${escapeClientHtml(cleanPhone2)}" onclick="window.location.href='tel:' + this.dataset.telVal" title="Llamar al secundario">
-                                    <span class="material-icons-round">call</span>
-                                </button>
-                                <button type="button" class="cd-mini-comm-btn cd-mini-wa" data-wa-val="${escapeClientHtml(cleanWa2)}" onclick="window.openAppWhatsApp(this.dataset.waVal)" title="Whatsapp al secundario">
-                                    <span class="material-icons-round">chat</span>
-                                </button>
-                            </div>
-                            ` : ''}
+                            ${hasPhone1 && hasPhone2
+                                ? `<div class="cd-phones-pair">
+                                        <button type="button" class="cd-phone-pill is-primary cd-copyable" data-copy-val="${escapeClientHtml(cleanPhone1)}" onclick="copyClientField(this.dataset.copyVal, 'Teléfono 1', this)" title="Pulsa para copiar teléfono 1">
+                                            <span class="cd-phone-pill-ic"><span class="material-icons-round">call</span><span class="cd-phone-num-badge">1</span></span>
+                                            <span class="cd-phone-pill-val">${escapeClientHtml(client.phone)}</span>
+                                        </button>
+                                        <button type="button" class="cd-phone-pill is-secondary cd-copyable" data-copy-val="${escapeClientHtml(cleanPhone2)}" onclick="copyClientField(this.dataset.copyVal, 'Teléfono 2', this)" title="Pulsa para copiar teléfono 2">
+                                            <span class="cd-phone-pill-ic"><span class="material-icons-round">call</span><span class="cd-phone-num-badge">2</span></span>
+                                            <span class="cd-phone-pill-val">${escapeClientHtml(client.phone2)}</span>
+                                        </button>
+                                   </div>
+                                   <span class="cd-info-label">Teléfonos (pulsa para copiar)</span>`
+                                : `${hasPhone1
+                                    ? `<button type="button" class="cd-info-value cd-copyable" data-copy-val="${escapeClientHtml(cleanPhone1)}" onclick="copyClientField(this.dataset.copyVal, 'Teléfono', this)" title="Pulsa para copiar">${escapeClientHtml(client.phone)}</button>`
+                                    : (hasPhone2
+                                        ? `<button type="button" class="cd-info-value cd-copyable" data-copy-val="${escapeClientHtml(cleanPhone2)}" onclick="copyClientField(this.dataset.copyVal, 'Teléfono', this)" title="Pulsa para copiar">${escapeClientHtml(client.phone2)}</button>`
+                                        : `<span class="cd-info-value cd-muted">${client.phone ? escapeClientHtml(client.phone) : '---'}</span>`)}
+                                   <span class="cd-info-label">Teléfono</span>`}
                         </div>
                     </div>
 

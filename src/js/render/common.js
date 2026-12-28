@@ -364,7 +364,9 @@ function renderNavMenuHTML() {
         {
             title: 'Cartera',
             items: [
-                { icon: 'person_search', label: 'Posibles Clientes', action: 'renderPosibles()', tone: 'amber' }
+                { icon: 'person_search', label: 'Posibles Clientes', action: 'renderPosibles()', tone: 'amber' },
+                { icon: 'emoji_events', label: 'Ránking de Clientes', action: 'openRankingModal()', tone: 'amber' },
+                { icon: 'lightbulb', label: 'Ideas de Visita', action: 'renderIdeas()', tone: 'amber' }
             ]
         },
         {
@@ -372,15 +374,8 @@ function renderNavMenuHTML() {
             items: [
                 { icon: 'trending_up', label: 'Ventas Mensuales', action: 'renderVentas()', tone: 'blue' },
                 { icon: 'receipt_long', label: 'Facturación Real', action: 'renderFactura()', tone: 'blue' },
-                { icon: 'euro_symbol', label: 'Comisiones', action: 'renderComisiones()', tone: 'green' },
-                { icon: 'lightbulb', label: 'Ideas de Visita', action: 'renderIdeas()', tone: 'amber' },
                 { icon: 'history_toggle_off', label: 'Medias Mensuales', action: 'renderMedias()', tone: 'indigo' },
-                { icon: 'emoji_events', label: 'Ranking Clientes', action: 'openRankingModal()', tone: 'amber' }
-            ]
-        },
-        {
-            title: 'Objetivos',
-            items: [
+                { icon: 'euro_symbol', label: 'Comisiones', action: 'renderComisiones()', tone: 'green' },
                 { icon: 'ads_click', label: 'Objetivos Mensuales', action: 'renderObjetivos()', tone: 'indigo' },
                 { icon: 'event_repeat', label: 'Objetivos Trimestrales', action: 'renderObjetivosTrimestrales()', tone: 'indigo' }
             ]
@@ -539,7 +534,7 @@ const MANUAL_SECTIONS = [
         intro: 'La pantalla principal está pensada para usarla cómodamente con una mano desde el móvil en vertical.',
         items: [
             { label: 'Barra inferior fija', text: 'Tienes acceso directo en cualquier momento a tus 6 vistas principales: Dash, Pedidos, Totales, Clientes, Alertas y Mapa.' },
-            { label: 'Menú Más Opciones (≡)', text: 'Arriba a la derecha abre el menú lateral con Cartera (Posibles Clientes), Análisis (Ventas Mensuales, Facturación Real, Comisiones, Ideas de Visita, Medias Mensuales, Ranking Clientes), Objetivos, Backups y este Manual.' },
+            { label: 'Menú Más Opciones (≡)', text: 'Arriba a la derecha abre el menú lateral con Cartera (Posibles Clientes, Ránking de Clientes e Ideas de Visita), Análisis (Ventas Mensuales, Facturación Real, Medias Mensuales, Comisiones, Objetivos Mensuales y Objetivos Trimestrales) y Sistema y Ayuda (Backups y este Manual).' },
             { label: 'Búsqueda por voz, teclado y limpieza rápida', text: 'Los buscadores principales incluyen micrófono para dictar en español sin escribir y botón × para borrar al instante. Al escribir en el móvil, la barra inferior se oculta y la caja de búsqueda se coloca automáticamente bajo la cabecera para que siempre veas lo que escribes.' },
             { label: 'Aviso de pendientes en cabecera', text: 'Si haces cambios en clientes sin cobertura, arriba aparece un icono de nube con el contador; al pulsar te lleva a Clientes para subirlos o se sincronizan solos al recuperar conexión.' }
         ]
@@ -602,7 +597,7 @@ const MANUAL_SECTIONS = [
         items: [
             { label: 'Pestañas y acciones rápidas', text: 'Alterna arriba entre Clientes y Posibles, crea un Nuevo Cliente, abre el radar Clientes Cerca o filtra por zona (Asturias, Cantabria, León, Galicia). Si hay cambios pendientes offline verás un aviso para subirlos a Drive.' },
             { label: 'Buscador inteligente', text: 'Localiza cualquier tienda por nombre, código o población mediante texto o dictado por voz.' },
-            { label: 'Ficha completa e historial por años', text: 'Consulta código, contacto, correo, NIF, horario y teléfonos (pulsa un dato para copiarlo); usa Cómo llegar, Llamar, Whatsapp o Mail, guarda nota fija o notas de visita con recordatorio y pulsa Nuevo pedido. En el Historial de Pedidos ves el Calendario de Calor anual (Ene–Dic) con las fechas habituales repetidas en años anteriores y la próxima esperada; el año en curso se muestra en blanco y cada año anterior en su propio bloque de color suave con subtotal anual.' },
+            { label: 'Ficha completa e historial por años', text: 'Cabecera clara con el código arriba, el nombre de la tienda y la persona de contacto. Los datos ocupan todo el ancho (con 2 teléfonos centrados lado a lado numerados como 1 y 2 para copiar en un toque) y debajo tienes en fila los iconos reales de Cómo llegar, Llamar, Whatsapp y Mail. En el Historial de Pedidos ves el Calendario de Calor anual (Ene–Dic) en 4 niveles (Poco probable en gris, Probable en azul, Muy probable en verde claro y Siempre en verde intenso), todas sus fechas habituales y la próxima esperada; el año en curso se muestra en blanco y cada año anterior en su propio bloque de color suave con subtotal anual.' },
             { label: 'Captura GPS', text: 'Al crear o editar un cliente puedes guardar tu ubicación actual para situarlo con exactitud en el mapa y en las rutas.' }
         ],
         tip: 'Para importar un Excel de clientes o bajar/subir la lista de clientes a Google Drive, entra en ≡ → Backups → Clientes (Excel y Drive).'
@@ -633,7 +628,7 @@ const MANUAL_SECTIONS = [
         items: [
             { label: 'Pestaña Les toca (calendario de calor)', text: 'Cruza los pedidos de 2022–actual sobre el calendario para encontrar las fechas habituales de cada cliente (ej. ~20 Ene, ~17 Mar, ~30 May). Muestra una tira de calor Ene–Dic (con el mes actual marcado) y agrupa en Atrasados (se pasó su fecha habitual), Esta semana (±7 días) y Próximos (incluye Fuera de temporada para no avisarte en invierno de clientes solo de verano), con filtro por comunidad.' },
             { label: 'Pestaña +45 días (clásico)', text: 'Muestra los clientes con pedidos del año en curso ordenados de mayor a menor número de días desde su último pedido (Todos, +45 días y Al día).' },
-            { label: 'Acción directa', text: 'Busca por tienda, población o provincia (texto o voz), abre la ficha, llama o escribe por WhatsApp en un toque.' }
+            { label: 'Acción directa', text: 'Busca por tienda, población o provincia (texto o voz), abre la ficha, llama o escribe por WhatsApp en un toque. Las fichas temporales tipo Cliente Error (p. ej. Error Lolo) se excluyen automáticamente de Alertas, Calendario de Calor, Ideas de Visita y listas de Cómo voy.' }
         ]
     },
     {
@@ -658,14 +653,14 @@ const MANUAL_SECTIONS = [
         title: 'Análisis Comercial Avanzado',
         icon: 'analytics',
         tone: 'amber',
-        intro: 'Desde el menú lateral (≡ → Análisis) dispones de 6 herramientas especializadas para estudiar evolución, comisiones y rutas.',
+        intro: 'Desde el menú lateral (≡) dispones de herramientas especializadas repartidas entre Cartera y Análisis para estudiar evolución, objetivos, comisiones y rutas.',
         items: [
-            { label: 'Ventas Mensuales', text: 'Tabla multi-año con todos los meses a la vista, variación porcentual (verde/rojo) frente al año anterior y edición táctil por mes (con suma automática de pedidos).' },
-            { label: 'Facturación Real', text: 'Tabla editable por mes y año con barra de progreso y color automático según el tramo de objetivo alcanzado.' },
-            { label: 'Comisiones', text: 'Vista automática de solo lectura que calcula la comisión mensual y el total anual aplicando el porcentaje alcanzado sobre tu Facturación Real.' },
-            { label: 'Ideas de Visita', text: 'Motor inteligente que puntúa clientes según urgencia de ciclo, estacionalidad y volumen; organiza rutas de 1 día por Asturias, Cantabria, León o Galicia, envía la ruta por WhatsApp y permite registrar visitas al vuelo.' },
-            { label: 'Medias Mensuales', text: 'Calcula tu media histórica de años cerrados, la media anual, la media mensual, el mes pico y el peso estacional (%) de cada mes.' },
-            { label: 'Ranking Clientes', text: 'Clasificación por año alternando entre Por Ventas (€) y Por Pedidos, con top 3 destacado, buscador por voz y salto directo a cada ficha.' }
+            { label: 'Ventas Mensuales (Análisis)', text: 'Tabla multi-año con todos los meses a la vista, variación porcentual (verde/rojo) frente al año anterior y edición táctil por mes (con suma automática de pedidos).' },
+            { label: 'Facturación Real (Análisis)', text: 'Tabla editable por mes y año con barra de progreso y color automático según el tramo de objetivo alcanzado.' },
+            { label: 'Medias Mensuales (Análisis)', text: 'Calcula tu media histórica de años cerrados, la media anual, la media mensual, el mes pico y el peso estacional (%) de cada mes.' },
+            { label: 'Comisiones (Análisis)', text: 'Vista automática de solo lectura que calcula la comisión mensual y el total anual aplicando el porcentaje alcanzado sobre tu Facturación Real.' },
+            { label: 'Ideas de Visita (Cartera)', text: 'Motor inteligente que puntúa clientes según urgencia de ciclo, estacionalidad y volumen; organiza rutas de 1 día por Asturias, Cantabria, León o Galicia, envía la ruta por WhatsApp y permite registrar visitas al vuelo.' },
+            { label: 'Ránking de Clientes (Cartera)', text: 'Clasificación por año alternando entre Por Ventas (€) y Por Pedidos, con top 3 destacado, buscador por voz y salto directo a cada ficha.' }
         ],
         tiers: true
     },
@@ -678,8 +673,8 @@ const MANUAL_SECTIONS = [
         tone: 'indigo',
         intro: 'Define tus metas económicas anuales y ten siempre a mano el directorio interno de la empresa.',
         items: [
-            { label: 'Objetivos Mensuales (≡ → Objetivos)', text: 'Configura mes a mes los importes objetivo de cada tramo (3%, 4% y 5%) para el año elegido. Cada año conserva su propio histórico sin alterar años anteriores.' },
-            { label: 'Objetivos Trimestrales (≡ → Objetivos)', text: 'Selector de año y tarjetas para 1er Trimestre (Ene–Mar), 2º (Abr–Jun), 3er (Jul–Sep) y 4º (Oct–Dic), con cálculo automático de facturado y estado (Conseguido, En curso, No conseguido o Pendiente).' },
+            { label: 'Objetivos Mensuales (≡ → Análisis)', text: 'Configura mes a mes los importes objetivo de cada tramo (3%, 4% y 5%) para el año elegido. Cada año conserva su propio histórico sin alterar años anteriores.' },
+            { label: 'Objetivos Trimestrales (≡ → Análisis)', text: 'Selector de año y tarjetas para 1er Trimestre (Ene–Mar), 2º (Abr–Jun), 3er (Jul–Sep) y 4º (Oct–Dic), con cálculo automático de facturado y estado (Conseguido, En curso, No conseguido o Pendiente).' },
             { label: 'Departamentos (desde Dash)', text: 'Agenda interna con buscador por voz, copia rápida de datos y botones para llamar, escribir por WhatsApp, enviar correo o consultar funciones.' }
         ]
     },

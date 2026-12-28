@@ -45,8 +45,9 @@ function _diagPct(curr, prev) {
 
 function _diagFmtPct(pct) {
     if (pct === null || pct === undefined || !Number.isFinite(pct)) return 'Nuevo';
-    const sign = pct > 0 ? '+' : '';
-    return `${sign}${pct.toFixed(1).replace('.', ',')}%`;
+    const rounded = Math.abs(pct) < 0.05 ? 0 : pct;
+    const sign = rounded > 0 ? '+' : '';
+    return `${sign}${rounded.toFixed(1).replace('.', ',')}%`;
 }
 
 function _diagTodayISO() {
@@ -136,7 +137,9 @@ function _diagTrendClass(pct) {
 function _diagIsClosedOrder(order, nameStr) {
     if (order && order.isClosedClient) return true;
     const n = String(nameStr || '').trim().toUpperCase();
-    return n.startsWith('ZZ ') || n.startsWith('ZZ');
+    if (n.startsWith('ZZ ') || n.startsWith('ZZ')) return true;
+    if (typeof window.isPlaceholderClient === 'function' && window.isPlaceholderClient(nameStr)) return true;
+    return false;
 }
 
 // ─── CÁLCULO COMPLETO DEL DIAGNÓSTICO ──────────────────────
@@ -1054,7 +1057,7 @@ async function renderDiagnostico(isBack = false) {
                     <div class="diag-health-tile">
                         <span class="diag-ht-lbl">Ticket medio</span>
                         <span class="diag-ht-val">${_diagEuro(r.curTicket)}</span>
-                        <span class="diag-ht-sub">vs ${_diagEuro(r.prevTicket)}</span>
+                        <span class="diag-ht-sub">vs ${_diagEuro(r.prevTicket)} ${deltaHtml(r.curTicket, r.prevTicket, true)}</span>
                     </div>
                 </div>
             </section>

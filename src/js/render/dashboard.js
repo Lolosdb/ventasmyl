@@ -729,7 +729,7 @@ window.setDashChartRange = function(range) {
 };
 
 async function initDashCharts(stats) {
-    const canvas = document.getElementById('trendChart');
+    let canvas = document.getElementById('trendChart');
     if (!canvas) return;
     if (typeof Chart === 'undefined') {
         console.warn('Chart.js no está disponible (modo offline o error de carga).');
@@ -746,6 +746,15 @@ async function initDashCharts(stats) {
         window.myTrendChartYAxis.destroy();
         window.myTrendChartYAxis = null;
     }
+
+    // Reemplazar el nodo <canvas> para limpiar cualquier escala DPR o atributo residual en WebView/Android
+    if (canvas.parentNode) {
+        const freshCanvas = document.createElement('canvas');
+        freshCanvas.id = 'trendChart';
+        canvas.parentNode.replaceChild(freshCanvas, canvas);
+        canvas = freshCanvas;
+    }
+    const safeDpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
 
     const ctx = canvas.getContext('2d');
     const is6m = _dashChartRange === '6m';
@@ -769,8 +778,14 @@ async function initDashCharts(stats) {
     curGrad.addColorStop(1, '#0284c7');
 
     // En modo 12M usamos eje Y fijo alineado exactamente a niceScale; en 6M el canvas principal dibuja su propio eje Y nativo
-    const yAxisCanvas = document.getElementById('trendChartYAxis');
+    let yAxisCanvas = document.getElementById('trendChartYAxis');
     if (!is6m && yAxisCanvas) {
+        if (yAxisCanvas.parentNode) {
+            const freshY = document.createElement('canvas');
+            freshY.id = 'trendChartYAxis';
+            yAxisCanvas.parentNode.replaceChild(freshY, yAxisCanvas);
+            yAxisCanvas = freshY;
+        }
         window.myTrendChartYAxis = new Chart(yAxisCanvas.getContext('2d'), {
             type: 'bar',
             data: {
@@ -783,6 +798,7 @@ async function initDashCharts(stats) {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                devicePixelRatio: safeDpr,
                 layout: { padding: { top: 8, bottom: 0, left: 2, right: 0 } },
                 plugins: { legend: { display: false }, tooltip: { enabled: false } },
                 scales: {
@@ -838,6 +854,7 @@ async function initDashCharts(stats) {
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            devicePixelRatio: safeDpr,
             layout: {
                 padding: { top: 8, bottom: 0, left: 0, right: 4 }
             },
@@ -911,6 +928,22 @@ async function initDashCharts(stats) {
             }
         }
     });
+
+    // Asegurar medida exacta tras el pintado inicial en WebView/Android (evita gráfico en miniatura al abrir)
+    const refChart = window.myTrendChart;
+    const refAxis = window.myTrendChartYAxis;
+    const doSafeResize = () => {
+        if (refChart && window.myTrendChart === refChart) {
+            try { refChart.resize(); refChart.update('none'); } catch (_) {}
+        }
+        if (refAxis && window.myTrendChartYAxis === refAxis) {
+            try { refAxis.resize(); refAxis.update('none'); } catch (_) {}
+        }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => requestAnimationFrame(doSafeResize));
+    }
+    setTimeout(doSafeResize, 180);
 }
 
 function openReportModal() {

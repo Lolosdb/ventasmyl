@@ -1853,6 +1853,22 @@ body.keyboard-open .bottom-nav {
 }
 
 body.keyboard-open #app {
-    padding-bottom: 20px !important;
+    padding-bottom: 0 !important;
+}
+
+/* Reaprovechar los 80px de la barra inferior oculta en todas las vistas con alto fijo */
+body.keyboard-open .pedidos-view-main,
+body.keyboard-open .totales-detail-main,
+body.keyboard-open .map-view-main,
+body.keyboard-open .ana-wrapper,
+body.keyboard-open .objetivos-v7-wrapper {
+    height: calc(100dvh - 64px - env(safe-area-inset-top, 0px)) !important;
+    max-height: calc(100dvh - 64px - env(safe-area-inset-top, 0px)) !important;
+}
+
+/* Evitar que el botón flotante (+) tape los resultados mientras se escribe */
+body.keyboard-open .pedidos-fab-add,
+body.keyboard-open .fab-btn {
+    display: none !important;
 }
 

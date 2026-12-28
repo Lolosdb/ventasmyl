@@ -522,20 +522,18 @@ body.dark-mode .alert-trend-pill.is-slow { background: rgba(245, 158, 11, 0.2); 
     background: #e2e8f0;
 }
 
-.alert-heat-cell.is-l0 { background: #e2e8f0; }
-.alert-heat-cell.is-l1 { background: #bae6fd; }
-.alert-heat-cell.is-l2 { background: #fde68a; }
-.alert-heat-cell.is-l3 { background: #fb923c; }
-.alert-heat-cell.is-l4 { background: #ef4444; }
+.alert-heat-cell.is-l0 { background: #e5e7eb; }
+.alert-heat-cell.is-l1 { background: #7dd3fc; }
+.alert-heat-cell.is-l2 { background: #86efac; }
+.alert-heat-cell.is-l3 { background: #16a34a; }
 .alert-heat-cell.is-now {
     box-shadow: 0 0 0 1.5px #0f172a;
 }
 
 body.dark-mode .alert-heat-cell.is-l0 { background: #334155; }
-body.dark-mode .alert-heat-cell.is-l1 { background: #0369a1; }
-body.dark-mode .alert-heat-cell.is-l2 { background: #d97706; }
-body.dark-mode .alert-heat-cell.is-l3 { background: #ea580c; }
-body.dark-mode .alert-heat-cell.is-l4 { background: #ef4444; }
+body.dark-mode .alert-heat-cell.is-l1 { background: #0284c7; }
+body.dark-mode .alert-heat-cell.is-l2 { background: #4ade80; }
+body.dark-mode .alert-heat-cell.is-l3 { background: #16a34a; }
 body.dark-mode .alert-heat-cell.is-now {
     box-shadow: 0 0 0 1.5px #f8fafc;
 }

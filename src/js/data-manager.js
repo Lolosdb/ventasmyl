@@ -17,6 +17,17 @@ function normalizeTextKey(str) {
 
 window.normalizeTextKey = normalizeTextKey;
 
+function isPlaceholderClient(clientOrName) {
+    if (!clientOrName) return false;
+    const rawName = typeof clientOrName === 'object'
+        ? (clientOrName.name || clientOrName.shop || clientOrName['Cliente'] || '')
+        : String(clientOrName);
+    const n = normalizeTextKey(rawName);
+    if (!n) return false;
+    return n.startsWith('cliente error') || n.includes('error lolo');
+}
+window.isPlaceholderClient = isPlaceholderClient;
+
 /**
  * Normaliza la comunidad/región de un posible cliente a uno de los valores canónicos:
  * 'ASTURIAS' | 'CANTABRIA' | 'LEON' | 'GALICIA' (por defecto 'ASTURIAS').

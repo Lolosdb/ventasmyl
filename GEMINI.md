@@ -16,3 +16,11 @@
 
 - Esta aplicación está diseñada para usarse en **smartphone con orientación vertical**.
 - Prioriza siempre la comodidad visual y táctil: botones amplios y fáciles de pulsar con el pulgar, tipografía legible, jerarquía clara y evitar amontonar elementos en horizontal.
+
+## Actualización obligatoria del Manual de Usuario
+
+- Cualquier cambio, mejora o ampliación de funcionalidades en la aplicación **debe actualizar también el Manual de Usuario** integrado en `src/js/render/common.js` (`MANUAL_SECTIONS`), manteniendo al día la versión de caché correspondiente en `index.html` y `sw.js`.
+
+## Iconos corporativos reales
+
+- En toda la aplicación, los botones de acción de **Google Maps, Teléfono, WhatsApp y Mail (Outlook/correo)** deben utilizar siempre los **iconos corporativos reales** existentes (`window.renderCorpActionBtn(...)`), nunca iconos genéricos de sustitución.
