@@ -510,46 +510,76 @@
 /* Gráfico mensual CSS */
 .diag-month-legend {
     display: flex;
-    gap: 14px;
+    align-items: center;
+    gap: 12px;
     font-size: 11.5px;
     font-weight: 700;
     color: #475569;
     margin-bottom: 8px;
+    flex-wrap: wrap;
 }
 
-.diag-month-legend i {
+.diag-month-hint {
+    margin-left: auto;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #64748b;
+}
+
+.diag-month-legend i,
+.diag-month-detail-grid span {
     display: inline-block;
-    width: 10px;
-    height: 10px;
+    width: 9px;
+    height: 9px;
     border-radius: 3px;
-    margin-right: 5px;
+    margin-right: 4px;
     vertical-align: middle;
 }
 
-.diag-month-legend .dot-cur { background: #0284c7; }
-.diag-month-legend .dot-prev { background: #cbd5e1; }
-
-.diag-months-scroll {
-    overflow-x: auto;
-    padding-bottom: 4px;
-    -webkit-overflow-scrolling: touch;
-}
+.diag-month-legend .dot-cur,
+.diag-month-detail-grid .dot-cur { background: #0284c7; }
+.diag-month-legend .dot-prev,
+.diag-month-detail-grid .dot-prev { background: #cbd5e1; }
 
 .diag-months-chart {
     display: grid;
-    gap: 5px;
+    gap: 2px;
     align-items: end;
-    height: 132px;
-    padding-top: 8px;
-    min-width: 100%;
+    height: 142px;
+    padding-top: 2px;
+    width: 100%;
+    min-width: 0;
 }
 
 .diag-month-col {
+    border: none;
+    background: transparent;
+    padding: 3px 1px 4px;
+    border-radius: 9px;
     display: flex;
     flex-direction: column;
     align-items: center;
     height: 100%;
-    gap: 5px;
+    gap: 3px;
+    cursor: pointer;
+    min-width: 0;
+    font-family: inherit;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.15s ease;
+}
+
+.diag-month-col.is-selected {
+    background: rgba(2, 132, 199, 0.1);
+}
+
+.diag-month-topval {
+    font-size: 8.5px;
+    font-weight: 800;
+    color: #0284c7;
+    line-height: 1;
+    min-height: 9px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 .diag-month-bars {
@@ -558,12 +588,15 @@
     display: flex;
     align-items: flex-end;
     justify-content: center;
-    gap: 2px;
+    gap: 1.5px;
+    min-height: 0;
 }
 
 .diag-mbar {
-    width: 9px;
-    border-radius: 4px 4px 0 0;
+    flex: 0 1 8px;
+    max-width: 10px;
+    min-width: 4px;
+    border-radius: 3px 3px 0 0;
     min-height: 0;
 }
 
@@ -571,10 +604,113 @@
 .diag-mbar.is-cur  { background: #0284c7; }
 
 .diag-month-lbl {
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 800;
     color: #64748b;
+    line-height: 1;
 }
+
+.diag-month-col.is-selected .diag-month-lbl {
+    color: #0284c7;
+    font-weight: 900;
+}
+
+.diag-month-detail-box {
+    margin-top: 9px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 9px 11px;
+}
+
+.diag-month-detail-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.diag-md-title {
+    font-size: 13px;
+    font-weight: 900;
+    color: #0f172a;
+}
+
+.diag-md-badge {
+    font-size: 11px;
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.diag-md-badge.is-up   { color: #059669; }
+.diag-md-badge.is-down { color: #dc2626; }
+.diag-md-badge.is-flat { color: #64748b; }
+
+.diag-month-detail-grid {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    color: #475569;
+    font-variant-numeric: tabular-nums;
+}
+
+.diag-month-detail-grid strong {
+    color: #0f172a;
+    font-weight: 900;
+}
+
+.diag-month-table-toggle {
+    width: 100%;
+    margin-top: 8px;
+    min-height: 36px;
+    border: 1px solid #e2e8f0;
+    background: #f1f5f9;
+    color: #0369a1;
+    border-radius: 10px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.diag-month-table {
+    margin-top: 8px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    overflow: hidden;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+.diag-mt-row {
+    display: grid;
+    grid-template-columns: 36px 1fr 1fr 56px;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 9px;
+    border-bottom: 1px solid #f1f5f9;
+    text-align: right;
+    color: #475569;
+}
+
+.diag-mt-row:last-child { border-bottom: none; }
+.diag-mt-row span:first-child { text-align: left; }
+.diag-mt-row.is-head {
+    background: #f8fafc;
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    color: #64748b;
+}
+.diag-mt-m { font-weight: 800; color: #334155; }
+.diag-mt-row strong { color: #0f172a; font-weight: 900; }
+.diag-mt-pct { font-size: 10.5px; font-weight: 800; }
+.diag-mt-pct.is-up { color: #059669; }
+.diag-mt-pct.is-down { color: #dc2626; }
+.diag-mt-pct.is-flat { color: #64748b; }
 
 /* Salud comercial */
 .diag-health-grid {
@@ -713,6 +849,33 @@
     color: #64748b;
 }
 
+.diag-client-chev {
+    font-size: 18px;
+    color: #94a3b8;
+    flex-shrink: 0;
+    margin-left: -2px;
+}
+
+.diag-clients-head-row {
+    justify-content: flex-start;
+    gap: 7px;
+}
+
+.diag-clients-total-pill {
+    margin-left: auto;
+    font-size: 12px;
+    font-weight: 900;
+    padding: 4px 10px;
+    border-radius: 999px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+}
+
+.diag-clients-total-pill.is-up   { background: #dcfce7; color: #166534; }
+.diag-clients-total-pill.is-down { background: #fee2e2; color: #b91c1c; }
+.diag-clients-total-pill.is-warn { background: #fef3c7; color: #92400e; }
+
 .diag-empty-box {
     text-align: center;
     padding: 16px 10px;
@@ -769,10 +932,40 @@ body.dark-mode .diag-preset-btn,
 body.dark-mode .diag-zone-minis,
 body.dark-mode .diag-health-tile,
 body.dark-mode .diag-tab-btn,
-body.dark-mode .diag-client-row {
+body.dark-mode .diag-client-row,
+body.dark-mode .diag-month-detail-box,
+body.dark-mode .diag-month-table-toggle,
+body.dark-mode .diag-month-table {
     background: #0f172a;
     border-color: #334155;
     color: #e2e8f0;
+}
+
+body.dark-mode .diag-md-title,
+body.dark-mode .diag-month-detail-grid strong,
+body.dark-mode .diag-mt-row strong,
+body.dark-mode .diag-mt-m {
+    color: #f1f5f9;
+}
+
+body.dark-mode .diag-mt-row {
+    border-bottom-color: #1e293b;
+    color: #cbd5e1;
+}
+
+body.dark-mode .diag-mt-row.is-head {
+    background: #1e293b;
+    color: #94a3b8;
+}
+
+body.dark-mode .diag-month-col.is-selected {
+    background: rgba(56, 189, 248, 0.16);
+}
+
+body.dark-mode .diag-month-topval,
+body.dark-mode .diag-month-col.is-selected .diag-month-lbl,
+body.dark-mode .diag-month-table-toggle {
+    color: #7dd3fc;
 }
 
 body.dark-mode .diag-tab-btn.is-active {
@@ -804,3 +997,7 @@ body.dark-mode .diag-month-legend .dot-prev {
 body.dark-mode .diag-zone-badge.is-up   { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
 body.dark-mode .diag-zone-badge.is-down { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
 body.dark-mode .diag-zone-badge.is-flat { background: #334155; color: #cbd5e1; }
+
+body.dark-mode .diag-clients-total-pill.is-up   { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+body.dark-mode .diag-clients-total-pill.is-down { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+body.dark-mode .diag-clients-total-pill.is-warn { background: rgba(245, 158, 11, 0.22); color: #fde68a; }

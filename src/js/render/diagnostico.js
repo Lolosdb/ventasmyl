@@ -10,6 +10,8 @@
 
 let _diagCutoffISO = '';
 let _diagActiveClientTab = 'recuperar';
+let _diagSelectedMonthIdx = null;
+let _diagShowMonthTable = false;
 let _diagLastReport = null;
 
 const DIAG_MONTH_SHORT = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
@@ -95,7 +97,6 @@ function _diagFmtShortDate(iso) {
 
 function _diagNorm(str) {
     if (!str) return '';
-    if (typeof normalizeTextKey === 'function') return normalizeTextKey(str);
     return String(str).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
 }
 
@@ -424,7 +425,9 @@ async function _computeDiagnosticoReport(cutoffISO) {
     const monthlyBars = [];
     for (let m = 0; m < parsedCut.m; m++) {
         monthlyBars.push({
+            monthIdx: m,
             label: DIAG_MONTH_SHORT[m],
+            fullLabel: DIAG_MONTH_FULL[m],
             cur: cur.monthsYTD[m],
             prev: prev ? prev.monthsYTD[m] : 0
         });
@@ -471,8 +474,9 @@ async function _computeDiagnosticoReport(cutoffISO) {
     }
 
     if (toRecover.length > 0) {
+        const allRecSum = toRecover.reduce((s, c) => s + c.prevAmount, 0);
         const recPotential = toRecover.slice(0, 10).reduce((s, c) => s + c.prevAmount, 0);
-        actions.push(`Hay <strong>${toRecover.length} clientes</strong> que compraron en ${prevYear} y aún no han pedido este año (top 10 = <strong>${_diagEuro(recPotential)}</strong> en juego).`);
+        actions.push(`Hay <strong>${toRecover.length} clientes</strong> que compraron en ${prevYear} y aún no han pedido este año (entre todos sumaron <strong>${_diagEuro(allRecSum)}</strong>; solo los 10 mayores suman <strong>${_diagEuro(recPotential)}</strong>).`);
     }
 
     if (activeGoal > 0) {
@@ -580,11 +584,39 @@ function setDiagQuickPreset(preset) {
     renderDiagnostico(true);
 }
 
+function _buildDiagClientsTabTotalHtml(r, tab) {
+    if (!r) return '';
+    let label = '';
+    let cls = '';
+    if (tab === 'recuperar') {
+        const sum = r.toRecover.reduce((s, c) => s + (c.prevAmount || 0), 0);
+        label = `Total: ${_diagEuro(sum)}`;
+        cls = 'is-warn';
+    } else if (tab === 'subidas') {
+        const sum = r.topGains.reduce((s, c) => s + (c.diff || 0), 0);
+        label = `Total: ${_diagSignedEuro(sum)}`;
+        cls = 'is-up';
+    } else if (tab === 'caidas') {
+        const sum = r.topDrops.reduce((s, c) => s + (c.diff || 0), 0);
+        label = `Total: ${_diagSignedEuro(sum)}`;
+        cls = 'is-down';
+    } else {
+        const sum = r.newClientsList.reduce((s, c) => s + (c.amount || 0), 0);
+        label = `Total: ${_diagEuro(sum)}`;
+        cls = 'is-up';
+    }
+    return `<span class="diag-clients-total-pill ${cls}">${label}</span>`;
+}
+
 function setDiagClientTab(tab) {
     _diagActiveClientTab = tab;
     const container = document.getElementById('diagClientsTabBody');
     if (container && _diagLastReport) {
         container.innerHTML = _buildDiagClientsListHtml(_diagLastReport, tab);
+    }
+    const totalEl = document.getElementById('diagClientsTabTotal');
+    if (totalEl && _diagLastReport) {
+        totalEl.outerHTML = _buildDiagClientsTabTotalHtml(_diagLastReport, tab).replace('<span ', '<span id="diagClientsTabTotal" ');
     }
     document.querySelectorAll('.diag-tab-btn').forEach(btn => {
         btn.classList.toggle('is-active', btn.dataset.tab === tab);
@@ -597,6 +629,77 @@ function openDiagClientByCode(code) {
         window.openClientDetailModal(String(code));
     } else if (typeof openClientDetailModal === 'function') {
         openClientDetailModal(String(code));
+    }
+}
+
+function _buildDiagMonthDetailHtml(r, idx) {
+    if (!r || !r.monthlyBars || r.monthlyBars.length === 0) return '';
+    const safeIdx = (idx !== null && idx >= 0 && idx < r.monthlyBars.length)
+        ? idx
+        : r.monthlyBars.length - 1;
+    const mb = r.monthlyBars[safeIdx];
+    const diff = mb.cur - mb.prev;
+    const pct = _diagPct(mb.cur, mb.prev);
+    const cls = _diagTrendClass(pct);
+    const fullName = mb.fullLabel.charAt(0).toUpperCase() + mb.fullLabel.slice(1);
+    return `
+        <div class="diag-month-detail-head">
+            <span class="diag-md-title">${fullName}</span>
+            <span class="diag-md-badge ${cls}">${r.hasPrev && mb.prev > 0 ? `${_diagSignedEuro(diff)} (${_diagFmtPct(pct)})` : (mb.cur > 0 ? 'Sin dato previo' : '0 €')}</span>
+        </div>
+        <div class="diag-month-detail-grid">
+            <div><span class="dot-cur"></span>${r.targetYear}: <strong>${_diagEuro(mb.cur)}</strong></div>
+            <div><span class="dot-prev"></span>${r.prevYear}: <strong>${_diagEuro(mb.prev)}</strong></div>
+        </div>
+    `;
+}
+
+function _buildDiagMonthTableHtml(r) {
+    if (!r || !r.monthlyBars || r.monthlyBars.length === 0) return '';
+    return `
+        <div class="diag-month-table">
+            <div class="diag-mt-row is-head">
+                <span>Mes</span>
+                <span>${r.prevYear}</span>
+                <span>${r.targetYear}</span>
+                <span>Dif.</span>
+            </div>
+            ${r.monthlyBars.map(mb => {
+                const diff = mb.cur - mb.prev;
+                const pct = _diagPct(mb.cur, mb.prev);
+                const cls = _diagTrendClass(pct);
+                return `
+                    <div class="diag-mt-row">
+                        <span class="diag-mt-m">${mb.label}</span>
+                        <span>${_diagEuro(mb.prev)}</span>
+                        <strong>${_diagEuro(mb.cur)}</strong>
+                        <span class="diag-mt-pct ${cls}">${mb.prev > 0 ? _diagFmtPct(pct) : (mb.cur > 0 ? 'Nuevo' : '—')}</span>
+                    </div>
+                `;
+            }).join('')}
+        </div>
+    `;
+}
+
+function selectDiagMonth(monthIdx) {
+    if (!_diagLastReport) return;
+    _diagSelectedMonthIdx = monthIdx;
+    document.querySelectorAll('.diag-month-col').forEach(el => {
+        el.classList.toggle('is-selected', Number(el.dataset.midx) === monthIdx);
+    });
+    const detailEl = document.getElementById('diagMonthDetailBox');
+    if (detailEl) detailEl.innerHTML = _buildDiagMonthDetailHtml(_diagLastReport, monthIdx);
+}
+
+function toggleDiagMonthTable() {
+    _diagShowMonthTable = !_diagShowMonthTable;
+    const wrap = document.getElementById('diagMonthTableWrap');
+    const btn = document.getElementById('diagMonthTableBtn');
+    if (wrap && _diagLastReport) {
+        wrap.innerHTML = _diagShowMonthTable ? _buildDiagMonthTableHtml(_diagLastReport) : '';
+    }
+    if (btn) {
+        btn.textContent = _diagShowMonthTable ? 'Ocultar tabla de meses' : 'Ver tabla con todos los meses';
     }
 }
 
@@ -702,6 +805,7 @@ function _buildDiagClientsListHtml(r, tab) {
                     <div class="diag-client-val ${amountClass}">${rightTop}</div>
                     <div class="diag-client-meta">${rightSub}</div>
                 </div>
+                ${clickable ? '<span class="material-icons-round diag-client-chev">chevron_right</span>' : ''}
             </${closeTag}>
         `;
     }).join('');
@@ -726,6 +830,9 @@ async function renderDiagnostico(isBack = false) {
 
     const r = await _computeDiagnosticoReport(_diagCutoffISO);
     _diagLastReport = r;
+    if (_diagSelectedMonthIdx === null || _diagSelectedMonthIdx >= r.monthlyBars.length) {
+        _diagSelectedMonthIdx = Math.max(0, r.monthlyBars.length - 1);
+    }
 
     // Escalas para barras históricas y mensuales
     const maxHistVal = Math.max(1, ...r.historyBars.map(b => b.ytd));
@@ -891,24 +998,33 @@ async function renderDiagnostico(isBack = false) {
                 <div class="diag-month-legend">
                     <span><i class="dot-cur"></i>${r.targetYear}</span>
                     <span><i class="dot-prev"></i>${r.prevYear}</span>
+                    <span class="diag-month-hint">Toca un mes para ver cifra</span>
                 </div>
-                <div class="diag-months-scroll">
-                    <div class="diag-months-chart" style="grid-template-columns: repeat(${r.monthlyBars.length}, minmax(30px, 1fr));">
-                        ${r.monthlyBars.map(mb => {
-                            const hCur = Math.max(mb.cur > 0 ? 4 : 0, (mb.cur / maxMonthVal) * 100).toFixed(1);
-                            const hPrev = Math.max(mb.prev > 0 ? 4 : 0, (mb.prev / maxMonthVal) * 100).toFixed(1);
-                            return `
-                                <div class="diag-month-col">
-                                    <div class="diag-month-bars">
-                                        <div class="diag-mbar is-prev" style="height:${hPrev}%" title="${r.prevYear}: ${_diagEuro(mb.prev)}"></div>
-                                        <div class="diag-mbar is-cur" style="height:${hCur}%" title="${r.targetYear}: ${_diagEuro(mb.cur)}"></div>
-                                    </div>
-                                    <span class="diag-month-lbl">${mb.label}</span>
+                <div class="diag-months-chart" style="grid-template-columns: repeat(${Math.max(1, r.monthlyBars.length)}, minmax(0, 1fr));">
+                    ${r.monthlyBars.map(mb => {
+                        const hCur = Math.max(mb.cur > 0 ? 4 : 0, (mb.cur / maxMonthVal) * 100).toFixed(1);
+                        const hPrev = Math.max(mb.prev > 0 ? 4 : 0, (mb.prev / maxMonthVal) * 100).toFixed(1);
+                        const isSel = mb.monthIdx === _diagSelectedMonthIdx;
+                        const shortCur = mb.cur >= 1000 ? `${Math.round(mb.cur / 1000)}k` : (mb.cur > 0 ? `${Math.round(mb.cur)}` : '');
+                        return `
+                            <button type="button" class="diag-month-col ${isSel ? 'is-selected' : ''}" data-midx="${mb.monthIdx}" onclick="selectDiagMonth(${mb.monthIdx})">
+                                <span class="diag-month-topval">${shortCur}</span>
+                                <div class="diag-month-bars">
+                                    <div class="diag-mbar is-prev" style="height:${hPrev}%"></div>
+                                    <div class="diag-mbar is-cur" style="height:${hCur}%"></div>
                                 </div>
-                            `;
-                        }).join('')}
-                    </div>
+                                <span class="diag-month-lbl">${mb.label}</span>
+                            </button>
+                        `;
+                    }).join('')}
                 </div>
+                <div id="diagMonthDetailBox" class="diag-month-detail-box">
+                    ${_buildDiagMonthDetailHtml(r, _diagSelectedMonthIdx)}
+                </div>
+                <button type="button" id="diagMonthTableBtn" class="diag-month-table-toggle" onclick="toggleDiagMonthTable()">
+                    ${_diagShowMonthTable ? 'Ocultar tabla de meses' : 'Ver tabla con todos los meses'}
+                </button>
+                <div id="diagMonthTableWrap">${_diagShowMonthTable ? _buildDiagMonthTableHtml(r) : ''}</div>
             </section>
 
             <!-- Salud comercial -->
@@ -943,9 +1059,10 @@ async function renderDiagnostico(isBack = false) {
 
             <!-- Clientes clave con pestañas -->
             <section class="diag-card">
-                <div class="diag-section-head">
+                <div class="diag-section-head diag-clients-head-row">
                     <span class="material-icons-round is-blue">groups</span>
                     <h3>Clientes clave</h3>
+                    ${_buildDiagClientsTabTotalHtml(r, _diagActiveClientTab).replace('<span ', '<span id="diagClientsTabTotal" ')}
                 </div>
                 <div class="diag-tabs-row" role="tablist">
                     <button type="button" class="diag-tab-btn ${_diagActiveClientTab === 'recuperar' ? 'is-active' : ''}" data-tab="recuperar" onclick="setDiagClientTab('recuperar')">Recuperar (${r.toRecover.length})</button>
@@ -974,5 +1091,7 @@ window.renderDiagnostico = renderDiagnostico;
 window.setDiagCutoffDate = setDiagCutoffDate;
 window.setDiagQuickPreset = setDiagQuickPreset;
 window.setDiagClientTab = setDiagClientTab;
+window.selectDiagMonth = selectDiagMonth;
+window.toggleDiagMonthTable = toggleDiagMonthTable;
 window.openDiagClientByCode = openDiagClientByCode;
 window.shareDiagnosticoReport = shareDiagnosticoReport;
