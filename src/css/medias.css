@@ -916,6 +916,8 @@ body.dark-mode .v7-total-val { color: #f8fafc; }
 }
 .ideas-tag.is-visited { background: #dcfce7; color: #166534; }
 .ideas-tag.is-prospect { background: #fef3c7; color: #92400e; }
+.ideas-tag.is-recovery { background: #f3e8ff; color: #7e22ce; }
+body.dark-mode .ideas-tag.is-recovery { background: rgba(147, 51, 234, 0.24); color: #d8b4fe; }
 .ideas-tag.is-stable { background: #e0f2fe; color: #0369a1; }
 .ideas-tag.is-accel { background: #ffedd5; color: #c2410c; }
 .ideas-tag.is-almacen { background: #fef9c3; color: #a16207; }
@@ -1188,6 +1190,479 @@ body.dark-mode .ideas-reserve-btn { background: #1e293b; border-color: #475569; 
 body.dark-mode .ideas-footer-stats {
     color: #94a3b8;
 }
+
+/* ═══ PREVISIÓN MENSUAL DENTRO DE IDEAS DE VISITA ═══ */
+.ideas-view-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+    background: #e2e8f0;
+    border: 1px solid #cbd5e1;
+    border-radius: 14px;
+    padding: 4px;
+    margin-bottom: 10px;
+}
+
+.ideas-view-tab {
+    min-height: 42px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: #475569;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+    -webkit-tap-highlight-color: transparent;
+    white-space: nowrap;
+}
+
+.ideas-view-tab .material-icons-round {
+    font-size: 18px;
+}
+
+.ideas-view-tab.is-active {
+    background: #ffffff;
+    color: #0284c7;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.1);
+}
+
+.ideas-forecast-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 18px;
+    padding: 12px;
+    margin-bottom: 10px;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.045);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.ideas-fc-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.ideas-fc-icon-box {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #009ee3 0%, #0284c7 100%);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.ideas-fc-icon-box .material-icons-round {
+    font-size: 21px;
+}
+
+.ideas-fc-head-text {
+    min-width: 0;
+}
+
+.ideas-fc-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 900;
+    color: #0f172a;
+    line-height: 1.2;
+}
+
+.ideas-fc-subtitle {
+    margin: 2px 0 0;
+    font-size: 11px;
+    font-weight: 600;
+    color: #64748b;
+    line-height: 1.25;
+}
+
+.ideas-fc-months-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+}
+
+.ideas-fc-month-btn {
+    position: relative;
+    min-height: 38px;
+    border-radius: 10px;
+    border: 1.5px solid #e2e8f0;
+    background: #f8fafc;
+    color: #334155;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.12s ease, background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.ideas-fc-month-btn:active {
+    transform: scale(0.95);
+}
+
+.ideas-fc-month-btn.is-current::after {
+    content: '';
+    position: absolute;
+    bottom: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: #0ea5e9;
+}
+
+.ideas-fc-month-btn.is-active {
+    background: linear-gradient(135deg, #009ee3 0%, #0284c7 100%);
+    border-color: #0284c7;
+    color: #ffffff;
+    box-shadow: 0 3px 9px rgba(2, 132, 199, 0.25);
+}
+
+.ideas-fc-month-btn.is-active.is-current::after {
+    background: #ffffff;
+}
+
+.ideas-fc-region-row {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+}
+
+.ideas-fc-reg-btn {
+    min-height: 36px;
+    min-width: 0;
+    padding: 0 3px;
+    border-radius: 9px;
+    border: 1.5px solid #e2e8f0;
+    background: #f8fafc;
+    color: #334155;
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 800;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.ideas-fc-reg-btn.is-active {
+    background: #0f172a;
+    border-color: #0f172a;
+    color: #ffffff;
+}
+
+.ideas-fc-reg-btn[data-fc-region="ASTURIAS"].is-active { background: #2563eb; border-color: #1d4ed8; }
+.ideas-fc-reg-btn[data-fc-region="CANTABRIA"].is-active { background: #ef4444; border-color: #dc2626; }
+.ideas-fc-reg-btn[data-fc-region="LEÓN"].is-active { background: #9333ea; border-color: #7e22ce; }
+.ideas-fc-reg-btn[data-fc-region="GALICIA"].is-active { background: #0891b2; border-color: #0e7490; }
+
+.ideas-fc-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    border-radius: 13px;
+    padding: 9px 12px;
+}
+
+.ideas-fc-sum-col {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.ideas-fc-sum-col.is-right {
+    align-items: flex-end;
+    text-align: right;
+}
+
+.ideas-fc-sum-val {
+    font-size: 18px;
+    font-weight: 900;
+    color: #0f172a;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+}
+
+.ideas-fc-sum-val.is-blue {
+    color: #0284c7;
+}
+
+.ideas-fc-sum-lbl {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #475569;
+}
+
+.ideas-fc-sum-divider {
+    width: 1px;
+    height: 28px;
+    background: #bae6fd;
+}
+
+.ideas-fc-tier-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.ideas-fc-tier-btn {
+    min-height: 36px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1.5px solid #e2e8f0;
+    background: #f8fafc;
+    color: #475569;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.ideas-fc-tier-btn span {
+    font-size: 10px;
+    font-weight: 900;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.08);
+}
+
+.ideas-fc-tier-btn.is-active {
+    background: #0f172a;
+    border-color: #0f172a;
+    color: #ffffff;
+}
+
+.ideas-fc-tier-btn.is-active span {
+    background: rgba(255, 255, 255, 0.22);
+}
+
+.ideas-fc-tier-btn.is-high.is-active { background: #16a34a; border-color: #15803d; }
+.ideas-fc-tier-btn.is-medium.is-active { background: #d97706; border-color: #b45309; }
+.ideas-fc-tier-btn.is-ordered.is-active { background: #0284c7; border-color: #0369a1; }
+
+.ideas-fc-search {
+    margin-bottom: 0 !important;
+}
+
+.ideas-fc-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-bottom: 28px;
+}
+
+.ideas-fc-item {
+    width: 100%;
+    text-align: left;
+    font-family: inherit;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-left: 4px solid #cbd5e1;
+    border-radius: 14px;
+    padding: 11px 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.035);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.ideas-fc-item:active {
+    transform: scale(0.985);
+}
+
+.ideas-fc-item.is-high { border-left-color: #16a34a; }
+.ideas-fc-item.is-medium { border-left-color: #f59e0b; }
+.ideas-fc-item.is-ordered { border-left-color: #0ea5e9; opacity: 0.85; }
+
+.ideas-fc-item-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.ideas-fc-item-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.ideas-fc-name {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: #0f172a;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ideas-fc-badge {
+    font-size: 9.5px;
+    font-weight: 900;
+    padding: 1.5px 6px;
+    border-radius: 999px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.ideas-fc-badge.is-high { background: #dcfce7; color: #166534; }
+.ideas-fc-badge.is-medium { background: #fef3c7; color: #92400e; }
+.ideas-fc-badge.is-ordered { background: #e0f2fe; color: #0369a1; }
+
+.ideas-fc-reason {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #334155;
+    line-height: 1.25;
+}
+
+.ideas-fc-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #64748b;
+}
+
+.ideas-fc-item-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+.ideas-fc-amount {
+    font-size: 14px;
+    font-weight: 900;
+    color: #0f172a;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.ideas-fc-score {
+    font-size: 10px;
+    font-weight: 800;
+    color: #64748b;
+}
+
+.ideas-fc-empty {
+    background: #ffffff;
+    border: 1px dashed #cbd5e1;
+    border-radius: 16px;
+    padding: 2rem 1rem;
+    text-align: center;
+    color: #64748b;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.ideas-fc-empty .material-icons-round {
+    font-size: 32px;
+    opacity: 0.6;
+}
+
+/* Modo oscuro para Previsión Mensual */
+body.dark-mode .ideas-view-tabs {
+    background: #0f172a;
+    border-color: #334155;
+}
+
+body.dark-mode .ideas-view-tab {
+    color: #94a3b8;
+}
+
+body.dark-mode .ideas-view-tab.is-active {
+    background: #1e293b;
+    color: #38bdf8;
+}
+
+body.dark-mode .ideas-forecast-card,
+body.dark-mode .ideas-fc-item,
+body.dark-mode .ideas-fc-empty {
+    background: #1e293b;
+    border-color: #334155;
+}
+
+body.dark-mode .ideas-fc-title,
+body.dark-mode .ideas-fc-name,
+body.dark-mode .ideas-fc-amount,
+body.dark-mode .ideas-fc-sum-val {
+    color: #f8fafc;
+}
+
+body.dark-mode .ideas-fc-subtitle,
+body.dark-mode .ideas-fc-meta,
+body.dark-mode .ideas-fc-score,
+body.dark-mode .ideas-fc-sum-lbl {
+    color: #94a3b8;
+}
+
+body.dark-mode .ideas-fc-reason {
+    color: #cbd5e1;
+}
+
+body.dark-mode .ideas-fc-month-btn,
+body.dark-mode .ideas-fc-reg-btn,
+body.dark-mode .ideas-fc-tier-btn {
+    background: #0f172a;
+    border-color: #334155;
+    color: #cbd5e1;
+}
+
+body.dark-mode .ideas-fc-summary {
+    background: rgba(14, 165, 233, 0.14);
+    border-color: rgba(56, 189, 248, 0.35);
+}
+
+body.dark-mode .ideas-fc-sum-val.is-blue {
+    color: #38bdf8;
+}
+
+body.dark-mode .ideas-fc-sum-divider {
+    background: rgba(56, 189, 248, 0.3);
+}
+
+body.dark-mode .ideas-fc-badge.is-high { background: rgba(22, 163, 74, 0.22); color: #86efac; }
+body.dark-mode .ideas-fc-badge.is-medium { background: rgba(245, 158, 11, 0.22); color: #fcd34d; }
+body.dark-mode .ideas-fc-badge.is-ordered { background: rgba(14, 165, 233, 0.22); color: #7dd3fc; }
 
 
 

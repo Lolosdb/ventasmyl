@@ -259,9 +259,10 @@ function doPost(e) {
 
       const filename = params.filename;
       const bytes = Utilities.base64Decode(rawBody);
-      const mimeType = filename.toLowerCase().endsWith('.xlsx')
+      const lowerName = filename.toLowerCase();
+      const mimeType = lowerName.endsWith('.xlsx')
         ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        : MimeType.PLAIN_TEXT;
+        : (lowerName.endsWith('.pdf') ? 'application/pdf' : MimeType.PLAIN_TEXT);
       const blob = Utilities.newBlob(bytes, mimeType, filename);
 
       // Buscar existente antes de crear y crear primero el nuevo archivo para evitar pérdida si falla createFile

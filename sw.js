@@ -4,8 +4,8 @@
  * y teselas del mapa visitadas para funcionar al 100% sin cobertura móvil.
  */
 
-const CACHE_NAME = 'app-ventas-shell-v10.50';
-const RUNTIME_CACHE = 'app-ventas-runtime-v10.50';
+const CACHE_NAME = 'app-ventas-shell-v10.55';
+const RUNTIME_CACHE = 'app-ventas-runtime-v10.55';
 const MAX_RUNTIME_ENTRIES = 180;
 
 const CORE_ASSETS = [
@@ -44,6 +44,7 @@ const CORE_ASSETS = [
     './src/js/render/mapa.js',
     './src/js/render/analytics.js',
     './src/js/render/diagnostico.js',
+    './src/js/render/annual-pdf.js',
     './src/js/render/analytics-ideas.js',
     './src/js/render/departamentos.js',
     './src/js/render/system.js',
@@ -59,7 +60,8 @@ const EXTERNAL_CDN_ASSETS = [
     'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
     'https://unpkg.com/leaflet.markercluster@1.4.1/dist/leaflet.markercluster.js',
     'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js',
-    'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js'
+    'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js',
+    'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js'
 ];
 
 const EXTERNAL_CDN_SET = new Set(EXTERNAL_CDN_ASSETS);

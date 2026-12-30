@@ -405,8 +405,8 @@ async function renderAjustes(isBack = false) {
             </div>
 
             <button type="button" class="sys-btn-secondary" style="width: 100%;" onclick="handleGenerateAnnualSummary(this)">
-                <span class="material-icons-round">summarize</span>
-                <span>Resumen Anual a Drive</span>
+                <span class="material-icons-round">picture_as_pdf</span>
+                <span>Informe Anual PDF (Descargar / Drive)</span>
             </button>
         </section>
     `;
@@ -1417,25 +1417,29 @@ function injectAnnualSummaryModal() {
                 </div>
                 <div style="padding: 20px; background: var(--surface-card, #ffffff);">
                     <p style="font-size: 0.85rem; color: var(--text-muted, #64748b); margin: 0 0 14px; font-weight: 600; line-height: 1.45;">
-                        ¿De qué año deseas generar y subir el resumen Excel a Google Drive?
+                        ¿De qué año deseas generar el <strong>Informe Anual completo en PDF</strong> (balance, diagnóstico Bien/Regular/Mal, objetivos, zonas, subidas, caídas y perdidos)?
                     </p>
                     <div class="sys-field-group" style="margin-bottom: 16px;">
-                        <label class="sys-field-label" for="annualSummaryYearInput">Año del resumen (YYYY)</label>
+                        <label class="sys-field-label" for="annualSummaryYearInput">Año del informe (YYYY)</label>
                         <input type="number" id="annualSummaryYearInput" inputmode="numeric" min="2000" max="2100" step="1"
                                class="sys-input-control" data-no-clear="true"
                                style="font-size: 1rem; min-height: 44px;"
                                value="${defaultYear}" placeholder="Ej: ${defaultYear}">
                     </div>
-                    <div class="sys-actions-grid">
-                        <button type="button" class="sys-btn-secondary" style="min-height: 44px;" onclick="closeAnnualSummaryModal()">
-                            <span class="material-icons-round">close</span>
-                            <span>Cancelar</span>
+                    <div class="sys-actions-grid" style="margin-bottom: 8px;">
+                        <button type="button" class="sys-btn-secondary" style="min-height: 44px;" onclick="downloadAnnualSummaryPdf()">
+                            <span class="material-icons-round">download</span>
+                            <span>Descargar PDF</span>
                         </button>
                         <button type="button" class="sys-btn-primary" style="min-height: 44px;" onclick="confirmGenerateAnnualSummary()">
                             <span class="material-icons-round">cloud_upload</span>
-                            <span>Generar y Subir</span>
+                            <span>Subir a Drive</span>
                         </button>
                     </div>
+                    <button type="button" class="sys-btn-secondary" style="width: 100%; min-height: 42px;" onclick="closeAnnualSummaryModal()">
+                        <span class="material-icons-round">close</span>
+                        <span>Cancelar</span>
+                    </button>
                 </div>
             </div>
         </div>
@@ -1539,6 +1543,34 @@ window.testConnection = testConnection;
 window.openManagementYearsModal = openManagementYearsModal;
 window.closeManagementYearsModal = closeManagementYearsModal;
 window.handleAddNewYear = handleAddNewYear;
+async function downloadAnnualSummaryPdf() {
+    const inputEl = document.getElementById('annualSummaryYearInput');
+    const trimmedYear = String(inputEl ? inputEl.value : '').trim();
+    if (!/^\d{4}$/.test(trimmedYear)) {
+        alert("Año no válido. Introduce 4 dígitos (entre 2000 y 2100).");
+        return;
+    }
+    const year = parseInt(trimmedYear, 10);
+    if (!year || year < 2000 || year > 2100) {
+        alert("Año no válido. Debe estar entre 2000 y 2100.");
+        return;
+    }
+    closeAnnualSummaryModal();
+    try {
+        if (typeof window.downloadAnnualReportPdf !== 'function') {
+            alert("El generador de PDF no está disponible todavía.");
+            return;
+        }
+        const res = await window.downloadAnnualReportPdf(year);
+        if (res && res.success) {
+            alert(`Informe PDF (${res.filename}) descargado correctamente.`);
+        }
+    } catch (e) {
+        alert("Error al generar el PDF: " + (e.message || e));
+    }
+}
+
+window.downloadAnnualSummaryPdf = downloadAnnualSummaryPdf;
 window.handleGenerateAnnualSummary = handleGenerateAnnualSummary;
 window.closeAnnualSummaryModal = closeAnnualSummaryModal;
 window.confirmGenerateAnnualSummary = confirmGenerateAnnualSummary;

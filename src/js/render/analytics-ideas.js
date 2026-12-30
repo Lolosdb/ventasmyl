@@ -10,9 +10,9 @@
 // ─── CONSTANTES DEL MOTOR ──────────────────────────────────
 const IDEAS_MAX_DISTANCE_KM = 10;       // Radio máximo de agrupación geográfica (10 km)
 const IDEAS_MIN_PRIORITY_SCORE = 40;    // Umbral de clientes prioritarios
-const IDEAS_WEIGHT_URGENCY = 0.45;      // Peso del factor urgencia sobre ciclo aprendido
-const IDEAS_WEIGHT_SEASON  = 0.35;      // Peso del factor estacionalidad multi-año
-const IDEAS_WEIGHT_VOLUME  = 0.20;      // Peso del factor volumen económico
+const IDEAS_WEIGHT_URGENCY = 0.32;      // Peso del factor urgencia sobre ciclo aprendido (apoyo)
+const IDEAS_WEIGHT_SEASON  = 0.50;      // Peso principal: fechas/meses reales repetidos multi-año
+const IDEAS_WEIGHT_VOLUME  = 0.18;      // Peso del factor volumen económico
 const IDEAS_PROSPECT_BASE_SCORE = 24;   // Base para clientes sin historial de pedidos
 const IDEAS_RECENT_VISIT_COOL_DAYS = 12; // Días de enfriamiento tras visita registrada
 const IDEAS_PLAN_STORAGE_KEY = 'app_ventas_ideas_plan_v2';
@@ -22,8 +22,14 @@ let _ideasSelectedDays = 3;
 let _ideasSelectedStops = 6;
 let _ideasSelectedRegion = '';
 let _ideasSelectedMode = 'priority'; // 'priority' | 'mixed' | 'nearby'
+let _ideasActiveTab = 'planner';     // 'planner' | 'forecast'
+let _ideasForecastMonth = new Date().getMonth();
+let _ideasForecastRegion = '';
+let _ideasForecastTier = 'all';      // 'all' | 'high' | 'medium' | 'ordered'
+let _ideasForecastQuery = '';
 let _currentIdeasPlan = null;
 let _currentIdeasAnalysis = null;
+let _lastIdeasVisitNotes = [];
 let _ideasUserCoords = null;
 
 // ─── UTILIDADES DE FECHA Y TEXTO ───────────────────────────
@@ -284,6 +290,7 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
             hasGPS,
             orderCount: valuedOrders.length,
             eventCount: 0,
+            events: [],
             avgFrequencyDays: null,
             daysSinceLastOrder: null,
             lastOrderDate: null,
@@ -291,6 +298,11 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
             daysSinceLastVisit,
             seasonalMonths: [],
             confirmedSeasonalMonths: [],
+            monthYearCounts: Array(12).fill(0),
+            monthYearsList: Array.from({ length: 12 }, () => []),
+            totalPriorYears: 0,
+            totalClientYears: 0,
+            sameDateWindowYears: [],
             lastYearSameWindow: false,
             lastYearSameWindowSource: '',
             avgAmount: 0,
@@ -327,6 +339,7 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
         // Eventos reales de compra solo sobre pedidos valorados (> 0 €)
         const events = buildBuyingEvents(valuedOrders);
         pattern.eventCount = events.length;
+        pattern.events = events;
 
         const lastOrder = valuedOrders[valuedOrders.length - 1];
         pattern.lastOrderDate = lastOrder.date;
@@ -375,48 +388,73 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
             pattern.timingConfidence = 'aprendiendo';
         }
 
-        // ─── APRENDIZAJE ESTACIONAL MULTI-AÑO (PONDERADO POR RECENCIA E IMPORTE) ───
+        // ─── APRENDIZAJE ESTACIONAL MULTI-AÑO (TODOS LOS AÑOS CARGADOS, P. EJ. 2023–2026) ───
         const monthWeights = Array(12).fill(0);
         const monthYears = Array.from({ length: 12 }, () => new Set());
+        const allYearsSet = new Set();
+        const priorYearsSet = new Set();
+        const sameDateWindowYearsSet = new Set();
         const baseTicket = Math.max(50, pattern.avgAmount || 200);
+        const todayDoy = (typeof _heatDateToDOY === 'function') ? _heatDateToDOY(today) : 0;
 
         events.forEach(ev => {
             const m = ev.date.getMonth();
             const y = ev.date.getFullYear();
+            allYearsSet.add(y);
+            if (y < currentYear) priorYearsSet.add(y);
             const yearsAgo = Math.max(0, currentYear - y);
-            const recencyWeight = 1 / (1 + 0.25 * yearsAgo);
+            const recencyWeight = 1 / (1 + 0.18 * yearsAgo);
             const amtFactor = Math.min(2.2, Math.max(0.6, ev.amount / baseTicket));
             monthWeights[m] += recencyWeight * amtFactor;
             monthYears[m].add(y);
+
+            // Detectar pedidos en años previos dentro de ±12 días de la fecha actual (incluyendo cambio de año dic/ene)
+            if (y < currentYear && typeof _heatDateToDOY === 'function') {
+                const evDoy = _heatDateToDOY(ev.date);
+                const rawDiff = Math.abs(evDoy - todayDoy);
+                const wrapDiff = Math.min(rawDiff, 365 - rawDiff);
+                if (wrapDiff <= 12) {
+                    sameDateWindowYearsSet.add(y);
+                }
+            }
         });
+
+        pattern.totalClientYears = allYearsSet.size;
+        pattern.totalPriorYears = priorYearsSet.size;
+        pattern.monthYearsList = monthYears.map(yrs => Array.from(yrs).sort((a, b) => a - b));
+        pattern.monthYearCounts = monthYears.map(yrs => yrs.size);
+        pattern.sameDateWindowYears = Array.from(sameDateWindowYearsSet).sort((a, b) => a - b);
 
         const maxMonthWeight = Math.max(...monthWeights);
         if (maxMonthWeight > 0) {
             const threshold = maxMonthWeight * 0.42;
             pattern.seasonalMonths = monthWeights
-                .map((w, idx) => w >= threshold ? idx : -1)
+                .map((w, idx) => (w >= threshold || monthYears[idx].size >= 2) ? idx : -1)
                 .filter(idx => idx >= 0);
+            // Cualquier mes en el que haya pedido en 2+ años distintos cuenta como patrón confirmado
+            // aunque otro mes haya tenido un pedido mayor en euros.
             pattern.confirmedSeasonalMonths = monthYears
-                .map((yrs, idx) => (yrs.size >= 2 && monthWeights[idx] >= threshold) ? idx : -1)
+                .map((yrs, idx) => yrs.size >= 2 ? idx : -1)
                 .filter(idx => idx >= 0);
         }
 
-        // Detectar si el año pasado pidió en esta misma ventana y este año aún no ha pedido recientemente
+        // Detectar si en años anteriores (desde 2023 en adelante) pidió en esta misma ventana
         const prevYear = currentYear - 1;
         const nextMonth = (currentMonth + 1) % 12;
-        const nextMonthPrevYear = currentMonth === 11 ? currentYear : prevYear;
         const orderedPrevCurrentMonth = events.some(ev =>
-            ev.date.getFullYear() === prevYear && ev.date.getMonth() === currentMonth
+            ev.date.getFullYear() < currentYear && ev.date.getMonth() === currentMonth
         );
         const orderedNextWindowPrev = events.some(ev =>
-            ev.date.getFullYear() === nextMonthPrevYear && ev.date.getMonth() === nextMonth
+            ev.date.getFullYear() < currentYear && ev.date.getMonth() === nextMonth && ev.date.getDate() <= 15
         );
-        const orderedLastYearSameWindow = orderedPrevCurrentMonth || orderedNextWindowPrev;
+        const orderedLastYearSameWindow = orderedPrevCurrentMonth || orderedNextWindowPrev || pattern.sameDateWindowYears.length > 0;
         const orderedRecentlyThisCycle = pattern.daysSinceLastOrder <= Math.max(25, Math.round((pattern.avgFrequencyDays || 60) * 0.5));
         pattern.lastYearSameWindow = orderedLastYearSameWindow && !orderedRecentlyThisCycle;
-        pattern.lastYearSameWindowSource = (orderedPrevCurrentMonth || currentMonth !== 11)
+        pattern.lastYearSameWindowSource = orderedPrevCurrentMonth
             ? 'prevYear'
-            : (orderedNextWindowPrev ? 'thisYearJan' : '');
+            : (orderedNextWindowPrev && currentMonth === 11
+                ? 'thisYearJan'
+                : (events.some(ev => ev.date.getFullYear() === prevYear && ev.date.getMonth() === currentMonth) ? 'prevYear' : 'multiYear'));
 
         patterns.push(pattern);
     });
@@ -445,16 +483,35 @@ function scoreClients(patterns) {
             urgencyScore = Math.min(100, Math.round(ratio * 62));
         }
 
-        // 2. Estacionalidad multi-año (0-100)
+        // 2. Estacionalidad y fechas reales multi-año (0-100) — TODOS los años cargados
+        const currentYear = today.getFullYear();
+        const curMonthPriorYears = (p.monthYearsList?.[currentMonth] || []).filter(y => y < currentYear);
+        const nextMonthPriorYears = (p.monthYearsList?.[nextMonth] || []).filter(y => y < currentYear);
+        const totalPriorY = p.totalPriorYears || 0;
+        const daysLeftInMonth = new Date(currentYear, currentMonth + 1, 0).getDate() - today.getDate();
+        const isEndOfMonth = daysLeftInMonth <= 10;
+
         let seasonScore = 0;
-        if (p.confirmedSeasonalMonths.includes(currentMonth)) {
+        if (curMonthPriorYears.length >= 3 || (totalPriorY >= 2 && curMonthPriorYears.length === totalPriorY)) {
             seasonScore = 100;
-        } else if (p.seasonalMonths.includes(currentMonth)) {
-            seasonScore = 80;
-        } else if (p.lastYearSameWindow) {
-            seasonScore = 70;
-        } else if (p.confirmedSeasonalMonths.includes(nextMonth) || p.seasonalMonths.includes(nextMonth)) {
-            seasonScore = 38;
+        } else if (curMonthPriorYears.length === 2) {
+            seasonScore = 90;
+        } else if ((p.sameDateWindowYears || []).length >= 2) {
+            seasonScore = 88;
+        } else if ((p.sameDateWindowYears || []).length === 1) {
+            seasonScore = 76;
+        } else if (curMonthPriorYears.includes(currentYear - 1)) {
+            seasonScore = 72;
+        } else if (curMonthPriorYears.length === 1) {
+            seasonScore = 58;
+        } else if (isEndOfMonth && nextMonthPriorYears.length >= 3) {
+            seasonScore = 90;
+        } else if (isEndOfMonth && nextMonthPriorYears.length === 2) {
+            seasonScore = 76;
+        } else if (nextMonthPriorYears.length >= 2) {
+            seasonScore = 58;
+        } else if (p.seasonalMonths.includes(nextMonth) || p.lastYearSameWindow) {
+            seasonScore = 44;
         }
 
         // 3. Volumen económico relativo (0-100)
@@ -492,7 +549,7 @@ function scoreClients(patterns) {
 
         p.score = Math.min(100, Math.max(1, rawScore));
 
-        // 4. Explicación legible de por qué aparece
+        // 4. Explicación legible priorizando fechas históricas reales
         const monthNames = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
             'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
@@ -502,15 +559,25 @@ function scoreClients(patterns) {
             p.reason = `Pedido muy reciente (hace ${p.daysSinceLastOrder} días)`;
         } else if (isRecentVisit) {
             p.reason = `Visitado hace ${p.daysSinceLastVisit} días — en espera`;
+        } else if (curMonthPriorYears.length >= 2) {
+            const ratioTxt = totalPriorY >= 2 ? `${curMonthPriorYears.length} de ${totalPriorY} años` : `${curMonthPriorYears.length} años`;
+            p.reason = `${ratioTxt} pidió en ${monthNames[currentMonth]} (${curMonthPriorYears.slice(-4).join(', ')})`;
+        } else if ((p.sameDateWindowYears || []).length >= 2) {
+            p.reason = `Pidió por estas fechas (${p.sameDateWindowYears.slice(-4).join(', ')})`;
+        } else if (isEndOfMonth && nextMonthPriorYears.length >= 2) {
+            const ratioTxt = totalPriorY >= 2 ? `${nextMonthPriorYears.length} de ${totalPriorY} años` : `${nextMonthPriorYears.length} años`;
+            p.reason = `${ratioTxt} pide en ${monthNames[nextMonth]} (${nextMonthPriorYears.slice(-4).join(', ')})`;
+        } else if (curMonthPriorYears.length === 1) {
+            p.reason = `Pidió en ${monthNames[currentMonth]} (${curMonthPriorYears[0]})`;
+        } else if ((p.sameDateWindowYears || []).length === 1) {
+            p.reason = `Pidió por estas fechas (${p.sameDateWindowYears[0]})`;
+        } else if (p.lastYearSameWindow) {
+            p.reason = p.lastYearSameWindowSource === 'thisYearJan'
+                ? 'Suele pedir a primeros de enero'
+                : 'En años previos pidió por estas fechas';
         } else if (p.daysSinceLastOrder > cycle) {
             const overdue = p.daysSinceLastOrder - cycle;
             p.reason = `Supera su ciclo (~${cycle}d) en ${overdue} días`;
-        } else if (p.confirmedSeasonalMonths.includes(currentMonth)) {
-            p.reason = `Patrón habitual en ${monthNames[currentMonth]} (varios años)`;
-        } else if (p.lastYearSameWindow) {
-            p.reason = p.lastYearSameWindowSource === 'thisYearJan'
-                ? 'Pidió en enero'
-                : 'El año pasado pidió por estas fechas';
         } else if (p.seasonalMonths.includes(currentMonth)) {
             p.reason = `Suele pedir en ${monthNames[currentMonth]}`;
         } else if (p.daysSinceLastOrder >= Math.round(cycle * 0.8)) {
@@ -879,26 +946,68 @@ function clusterByProximity(scoredClients, maxDistKm, preferredRegion = '') {
     return clusters;
 }
 
-// ─── FASE 4: PLAN DIARIO (CON RESERVA Y PROSPECCIÓN DE PASO) ─
+// ─── FASE 4: PLAN DIARIO (PRIORITARIOS + REACTIVACIÓN + PROSPECCIÓN) ─
 function generateVisitPlan(clusters, numDays, stopsPerDay, mode = 'priority', allPatterns = [], preferredRegion = '') {
     const plan = [];
 
-    // Pre-indexar prospectos válidos por zona si estamos en modo 'mixed'
-    const prospectsByZone = new Map();
+    // Pre-indexar bolsa de Reactivación (clientes ≥90 días sin compra) + Prospección por zona en modo 'mixed'
+    const extrasByZone = new Map();
     if (mode === 'mixed' && allPatterns.length > 0) {
-        const prospects = allPatterns.filter(p =>
-            p.isProspect &&
-            !p.recentlyVisited &&
-            (!preferredRegion || matchesRegion(p.province, p.location, preferredRegion))
-        ).sort((a, b) => b.score - a.score);
+        const clusteredActiveKeys = new Set();
+        clusters.forEach(cl => {
+            (cl.clients || []).forEach(c => clusteredActiveKeys.add(getIdeasClientKey(c)));
+        });
 
-        prospects.forEach(p => {
-            const z = getCommercialZoneForClient(p, preferredRegion);
-            const key = z ? z.id : `loc_${normIdeasText(p.location || p.province)}`;
-            if (!prospectsByZone.has(key)) prospectsByZone.set(key, []);
-            prospectsByZone.get(key).push(p);
+        const recoveryPool = [];
+        allPatterns.forEach(p => {
+            if (!p || p.recentlyVisited) return;
+            if (preferredRegion && !matchesRegion(p.province, p.location, preferredRegion)) return;
+
+            if (p.isProspect) {
+                recoveryPool.push({ item: p, rankGroup: 2 });
+                return;
+            }
+
+            const key = getIdeasClientKey(p);
+            if (clusteredActiveKeys.has(key)) return;
+
+            const daysOut = p.daysSinceLastOrder !== null ? p.daysSinceLastOrder : 0;
+            if (daysOut >= 90 || p.dueAlertNote) {
+                const visitBit = (p.daysSinceLastVisit !== null && p.daysSinceLastVisit >= 60)
+                    ? ` · visita hace ${p.daysSinceLastVisit}d`
+                    : '';
+                const recoveryItem = {
+                    ...p,
+                    isRecovery: true,
+                    reason: p.dueAlertNote
+                        ? p.reason
+                        : `Reactivación — ${daysOut} días sin comprar${visitBit}`
+                };
+                const rankGroup = p.dueAlertNote ? 0 : (daysOut <= 540 ? 1 : 3);
+                recoveryPool.push({ item: recoveryItem, rankGroup });
+            }
+        });
+
+        recoveryPool.sort((a, b) => {
+            if (a.rankGroup !== b.rankGroup) return a.rankGroup - b.rankGroup;
+            if (a.rankGroup === 1 || a.rankGroup === 3) {
+                // Entre clientes para reactivar: primero mayor importe histórico y más tiempo sin comprar
+                const amtDiff = (b.item.avgAmount || 0) - (a.item.avgAmount || 0);
+                if (Math.abs(amtDiff) > 50) return amtDiff;
+                return (b.item.daysSinceLastOrder || 0) - (a.item.daysSinceLastOrder || 0);
+            }
+            return (b.item.score || 0) - (a.item.score || 0);
+        });
+
+        recoveryPool.forEach(({ item }) => {
+            const z = getCommercialZoneForClient(item, preferredRegion);
+            const key = z ? z.id : `loc_${normIdeasText(item.location || item.province)}`;
+            if (!extrasByZone.has(key)) extrasByZone.set(key, []);
+            extrasByZone.get(key).push(item);
         });
     }
+
+    const usedExtraKeys = new Set();
 
     for (let day = 0; day < numDays && day < clusters.length; day++) {
         const cluster = clusters[day];
@@ -908,18 +1017,20 @@ function generateVisitPlan(clusters, numDays, stopsPerDay, mode = 'priority', al
         let reserveClients = [];
 
         if (mode === 'mixed') {
-            // Reservar hasta 1-2 huecos para prospección en la misma zona si existen prospectos
-            const zoneProspects = prospectsByZone.get(cluster.id) || [];
-            const maxProspects = stopsPerDay >= 6 ? 2 : 1;
-            const chosenProspects = zoneProspects.slice(0, maxProspects);
-            const activeSlots = Math.max(1, stopsPerDay - chosenProspects.length);
+            // Reservar 1-2 huecos en la misma zona para reactivación (clientes sin compra hace ≥90d) y prospección
+            const zoneExtras = (extrasByZone.get(cluster.id) || []).filter(p => !usedExtraKeys.has(getIdeasClientKey(p)));
+            const maxExtras = stopsPerDay >= 6 ? 2 : 1;
+            const chosenExtras = zoneExtras.slice(0, maxExtras);
+            chosenExtras.forEach(p => usedExtraKeys.add(getIdeasClientKey(p)));
+
+            const activeSlots = Math.max(1, stopsPerDay - chosenExtras.length);
             const activeSelected = sortedClusterClients.slice(0, activeSlots);
 
-            selectedClients = [...activeSelected, ...chosenProspects];
+            selectedClients = [...activeSelected, ...chosenExtras];
             const usedKeys = new Set(selectedClients.map(getIdeasClientKey));
             reserveClients = [
                 ...sortedClusterClients.filter(c => !usedKeys.has(getIdeasClientKey(c))),
-                ...zoneProspects.slice(maxProspects)
+                ...zoneExtras.slice(maxExtras)
             ];
         } else {
             selectedClients = sortedClusterClients.slice(0, stopsPerDay);
@@ -1024,8 +1135,244 @@ async function runIdeasAnalysis() {
     ]);
     const patterns = analyzeClientPatterns(clients, orders, visitNotes);
     const scored = scoreClients(patterns);
+    _lastIdeasVisitNotes = Array.isArray(visitNotes) ? visitNotes : [];
     _currentIdeasAnalysis = scored;
     return scored;
+}
+
+// ─── PREVISIÓN MENSUAL DE PEDIDOS ──────────────────────────
+const FORECAST_MONTH_FULL = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const FORECAST_MONTH_SHORT = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+
+function computeMonthlyForecast(scoredPatterns, targetMonth = null, visitNotes = []) {
+    const today = getTodayLocalDate();
+    const curYear = today.getFullYear();
+    const curMonth = today.getMonth();
+    const m = (targetMonth !== null && targetMonth !== undefined && targetMonth >= 0 && targetMonth <= 11)
+        ? Number(targetMonth)
+        : curMonth;
+    const targetYear = m < curMonth ? curYear + 1 : curYear;
+    const monthsAhead = (targetYear - curYear) * 12 + (m - curMonth);
+    const startOfMonth = new Date(targetYear, m, 1);
+    const endOfMonth = new Date(targetYear, m + 1, 0);
+    const windowStart = new Date(startOfMonth.getTime() - 5 * 86400000);
+    const windowEnd = new Date(endOfMonth.getTime() + 5 * 86400000);
+    const shortMonth = FORECAST_MONTH_SHORT[m].toLowerCase();
+
+    const activeAlertsByCode = new Map();
+    (Array.isArray(visitNotes) ? visitNotes : []).forEach(n => {
+        if (!n || n.done || !n.clientCode || !n.alertDate) return;
+        const alertD = parseIdeasDate(n.alertDate);
+        if (!alertD) return;
+        const matchesMonth = (alertD.getFullYear() === targetYear && alertD.getMonth() === m) ||
+            (monthsAhead === 0 && alertD <= endOfMonth);
+        if (matchesMonth) {
+            const cKey = String(n.clientCode).trim();
+            if (!activeAlertsByCode.has(cKey)) activeAlertsByCode.set(cKey, []);
+            activeAlertsByCode.get(cKey).push(n);
+        }
+    });
+
+    const items = [];
+    (Array.isArray(scoredPatterns) ? scoredPatterns : []).forEach(p => {
+        if (!p || p.isProspect || !p.orderCount) return;
+        const events = Array.isArray(p.events) ? p.events : [];
+        if (events.length === 0) return;
+
+        // Años históricos previos del cliente (antes de targetYear)
+        const priorEvents = events.filter(ev => ev.date && ev.date.getFullYear() < targetYear);
+        const totalPriorYears = new Set(priorEvents.map(ev => ev.date.getFullYear())).size;
+
+        // 1. Coincidencia EXACTA en el mes de calendario (señal principal)
+        const sameMonthPriorEvents = priorEvents.filter(ev => ev.date.getMonth() === m);
+        const yearsSet = new Set(sameMonthPriorEvents.map(ev => ev.date.getFullYear()));
+        const yearsInMonth = Array.from(yearsSet).sort((a, b) => a - b);
+        const hasPrevYearExact = yearsSet.has(targetYear - 1);
+
+        // 2. Coincidencia CERCANA (±10 días del borde del mes en años previos, p. ej. 28 dic / 4 feb)
+        const nearMonthPriorEvents = sameMonthPriorEvents.length === 0
+            ? priorEvents.filter(ev => {
+                const prevM = (m + 11) % 12;
+                const nextM = (m + 1) % 12;
+                const em = ev.date.getMonth();
+                const ed = ev.date.getDate();
+                if (em === prevM) {
+                    const lastDayPrev = new Date(ev.date.getFullYear(), prevM + 1, 0).getDate();
+                    return ed >= lastDayPrev - 9;
+                }
+                if (em === nextM) {
+                    return ed <= 10;
+                }
+                return false;
+            })
+            : [];
+        const nearYearsCount = new Set(nearMonthPriorEvents.map(ev => ev.date.getFullYear())).size;
+
+        const alreadyOrderedThisMonth = events.some(ev =>
+            ev.date && ev.date.getMonth() === m && ev.date.getFullYear() === targetYear
+        );
+
+        const avgMonthAmt = sameMonthPriorEvents.length > 0
+            ? sameMonthPriorEvents.reduce((s, ev) => s + (parseFloat(ev.amount) || 0), 0) / sameMonthPriorEvents.length
+            : (nearMonthPriorEvents.length > 0
+                ? nearMonthPriorEvents.reduce((s, ev) => s + (parseFloat(ev.amount) || 0), 0) / nearMonthPriorEvents.length
+                : (p.avgAmount || 0));
+
+        // 3. Ciclo habitual de compra (solo apoyo para clientes recientes o desempate)
+        const cycle = p.avgFrequencyDays || 0;
+        let cycleHit = false;
+        let cycleOverdueNow = false;
+        if (cycle >= 7 && p.lastOrderDate) {
+            if (monthsAhead === 0 && p.daysSinceLastOrder !== null && p.daysSinceLastOrder >= cycle * 0.85) {
+                cycleOverdueNow = true;
+                cycleHit = true;
+            } else {
+                for (let k = 1; k <= 24; k++) {
+                    const projMs = p.lastOrderDate.getTime() + Math.round(cycle * k) * 86400000;
+                    const proj = new Date(projMs);
+                    if (proj > windowEnd) break;
+                    if (proj >= windowStart) {
+                        cycleHit = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        const cCode = String(p.code || '').trim();
+        const alertsInMonth = cCode ? (activeAlertsByCode.get(cKeyOrEmpty(cCode)) || []) : [];
+        const hasAlertInMonth = alertsInMonth.length > 0;
+
+        let score = 0;
+        // PRIORIDAD 1: Fechas reales repetidas en calendario (mucho más peso que el ciclo medio)
+        if (yearsInMonth.length >= 3) {
+            score += 75;
+        } else if (yearsInMonth.length === 2) {
+            score += 62;
+        } else if (hasPrevYearExact) {
+            score += 44;
+        } else if (yearsInMonth.length === 1) {
+            score += 30;
+        } else if (nearYearsCount >= 2) {
+            score += 46;
+        } else if (nearYearsCount === 1) {
+            score += 24;
+        }
+
+        // Bonus por consistencia real: si compró en ese mes TODOS los años que lleva como cliente (≥ 2 años)
+        if (totalPriorYears >= 2 && yearsInMonth.length === totalPriorYears) {
+            score += 12;
+        } else if (yearsInMonth.length >= 2 && Array.isArray(p.confirmedSeasonalMonths) && p.confirmedSeasonalMonths.includes(m)) {
+            score += 8;
+        } else if (yearsInMonth.length >= 1 && Array.isArray(p.seasonalMonths) && p.seasonalMonths.includes(m)) {
+            score += 6;
+        }
+
+        // PRIORIDAD 2: Aviso programado para ese mes
+        if (hasAlertInMonth) {
+            score += 24;
+        }
+
+        // PRIORIDAD 3: Ciclo habitual (apoyo suave; nunca pesa más que las fechas reales repetidas)
+        const hasRealMonthHistory = yearsInMonth.length > 0 || nearYearsCount > 0;
+        if (cycleOverdueNow && p.daysSinceLastOrder >= cycle * 1.1) {
+            score += hasRealMonthHistory ? 12 : 38;
+        } else if (cycleHit && p.eventCount >= 2) {
+            if (hasRealMonthHistory) {
+                score += (p.timingConfidence === 'estable' ? 10 : 6);
+            } else if (totalPriorYears <= 1) {
+                // Cliente reciente sin historial aún en este mes: se apoya en su ciclo
+                score += (p.timingConfidence === 'estable' ? 38 : (p.timingConfidence === 'media' ? 28 : 18));
+            } else {
+                // Cliente antiguo que nunca ha pedido en este mes: peso bajo
+                score += (p.timingConfidence === 'estable' ? 14 : 8);
+            }
+        }
+
+        score = Math.min(100, Math.round(score));
+
+        let tier = null;
+        if (alreadyOrderedThisMonth) {
+            tier = 'ordered';
+        } else if (score >= 60) {
+            tier = 'high';
+        } else if (score >= 36) {
+            tier = 'medium';
+        } else {
+            return;
+        }
+
+        const reasons = [];
+        if (alreadyOrderedThisMonth) {
+            reasons.push(`Ya pidió en ${FORECAST_MONTH_FULL[m].toLowerCase()}`);
+        }
+        if (yearsInMonth.length >= 2) {
+            const shownYears = yearsInMonth.slice(-4).join(', ');
+            const ratioTxt = totalPriorYears >= 2 ? `${yearsInMonth.length} de ${totalPriorYears} años` : `${yearsInMonth.length} años`;
+            reasons.push(`${ratioTxt} en ${shortMonth} (${shownYears})`);
+        } else if (yearsInMonth.length === 1) {
+            const evSample = sameMonthPriorEvents[sameMonthPriorEvents.length - 1];
+            const dNum = evSample?.date ? evSample.date.getDate() : null;
+            reasons.push(dNum ? `Pidió el ${dNum} ${shortMonth} ${yearsInMonth[0]}` : `Pidió en ${shortMonth} ${yearsInMonth[0]}`);
+        } else if (nearYearsCount > 0) {
+            const sample = nearMonthPriorEvents[nearMonthPriorEvents.length - 1];
+            const sm = sample?.date ? FORECAST_MONTH_SHORT[sample.date.getMonth()].toLowerCase() : '';
+            const sd = sample?.date ? sample.date.getDate() : '';
+            const sy = sample?.date ? sample.date.getFullYear() : '';
+            reasons.push(sd && sm ? `Cerca de fecha (${sd} ${sm} ${sy})` : `Cerca de ${shortMonth}`);
+        }
+        if (cycleOverdueNow && cycle > 0) {
+            reasons.push(`Lleva ${p.daysSinceLastOrder}d (ciclo ${cycle}d)`);
+        } else if (!hasRealMonthHistory && cycleHit && cycle > 0 && p.eventCount >= 2) {
+            reasons.push(`Ciclo cada ${cycle}d (sin hist. en ${shortMonth})`);
+        }
+        if (hasAlertInMonth) {
+            reasons.push('Aviso de visita');
+        }
+
+        items.push({
+            code: cCode,
+            name: p.name || 'Sin nombre',
+            location: p.location || '',
+            province: p.province || '',
+            lastOrderDate: p.lastOrderDate,
+            estimatedAmount: Math.round(avgMonthAmt || 0),
+            score,
+            tier,
+            reason: reasons.join(' · ') || 'Patrón compatible',
+            yearsCount: yearsInMonth.length,
+            hasAlertInMonth,
+            searchKey: normIdeasText(`${p.name || ''} ${p.location || ''} ${p.province || ''} ${reasons.join(' ')}`)
+        });
+    });
+
+    const tierRank = { high: 0, medium: 1, ordered: 2 };
+    items.sort((a, b) => {
+        const ra = tierRank[a.tier] ?? 3;
+        const rb = tierRank[b.tier] ?? 3;
+        if (ra !== rb) return ra - rb;
+        if (b.score !== a.score) return b.score - a.score;
+        return b.estimatedAmount - a.estimatedAmount;
+    });
+
+    const probItems = items.filter(i => i.tier === 'high' || i.tier === 'medium');
+    return {
+        targetMonth: m,
+        targetYear,
+        monthLabel: `${FORECAST_MONTH_FULL[m]} ${targetYear}`,
+        items,
+        counts: {
+            all: probItems.length,
+            high: items.filter(i => i.tier === 'high').length,
+            medium: items.filter(i => i.tier === 'medium').length,
+            ordered: items.filter(i => i.tier === 'ordered').length
+        },
+        totalPotential: Math.round(probItems.reduce((s, i) => s + (i.estimatedAmount || 0), 0))
+    };
+}
+
+function cKeyOrEmpty(code) {
+    return String(code || '').trim();
 }
 
 function buildRegionRadarStats(scoredPatterns) {
@@ -1069,6 +1416,18 @@ async function renderIdeas(isBack = false) {
     }
 
     let contentHtml = `<main class="ideas-wrapper">
+        <div class="ideas-view-tabs" role="tablist" aria-label="Modo de Ideas de Visita">
+            <button type="button" class="ideas-view-tab ${_ideasActiveTab === 'planner' ? 'is-active' : ''}" data-ideas-tab="planner" onclick="switchIdeasTab('planner')">
+                <span class="material-icons-round">route</span>
+                <span>Planificador</span>
+            </button>
+            <button type="button" class="ideas-view-tab ${_ideasActiveTab === 'forecast' ? 'is-active' : ''}" data-ideas-tab="forecast" onclick="switchIdeasTab('forecast')">
+                <span class="material-icons-round">event_available</span>
+                <span>Previsión Mes</span>
+            </button>
+        </div>
+
+        <div id="ideasPlannerPane" ${_ideasActiveTab === 'planner' ? '' : 'hidden'}>
         <div id="ideasRadarStrip" class="ideas-radar-section">
             <div class="ideas-radar-head">
                 <span class="ideas-radar-title">
@@ -1150,14 +1509,16 @@ async function renderIdeas(isBack = false) {
             </button>
 
             <div class="ideas-legend-box">
-                <span class="ideas-legend-title">Prioridad basada en ciclo aprendido, campaña y visitas</span>
+                <span class="ideas-legend-title" id="ideasHistoryScopeLabel">Prioridad basada en fechas reales multi-año, ciclo y visitas</span>
                 <div class="ideas-legend-items">
-                    <span class="ideas-legend-item"><span class="ideas-legend-dot" style="background:#ef4444;"></span> <strong>≥ 60</strong> Alta (Atrasado)</span>
+                    <span class="ideas-legend-item"><span class="ideas-legend-dot" style="background:#ef4444;"></span> <strong>≥ 60</strong> Alta</span>
                     <span class="ideas-legend-item"><span class="ideas-legend-dot" style="background:#f59e0b;"></span> <strong>40–59</strong> En ventana</span>
                 </div>
             </div>
         </div>
         <div id="ideasResultContainer"></div>
+        </div>
+        <div id="ideasForecastPane" ${_ideasActiveTab === 'forecast' ? '' : 'hidden'}></div>
     </main>`;
 
     contentHtml += renderBottomNav(null);
@@ -1169,12 +1530,248 @@ async function renderIdeas(isBack = false) {
         const scored = await runIdeasAnalysis();
         renderIdeasRadarGrid(scored);
 
+        // Mostrar rango real de historial incluido (p. ej. 2023–2026)
+        const allYears = [];
+        let totalValuedOrders = 0;
+        scored.forEach(p => {
+            totalValuedOrders += (p.orderCount || 0);
+            (p.events || []).forEach(ev => {
+                if (ev.date) allYears.push(ev.date.getFullYear());
+            });
+        });
+        const scopeEl = document.getElementById('ideasHistoryScopeLabel');
+        if (scopeEl && allYears.length > 0) {
+            const minY = Math.min(...allYears);
+            const maxY = Math.max(...allYears);
+            scopeEl.textContent = `Historial completo analizado: ${minY}–${maxY} (${totalValuedOrders} pedidos)`;
+        }
+
         if (saved && Array.isArray(saved.plan) && saved.plan.length > 0) {
             restoreSavedPlanIntoView(saved, scored);
+        }
+        if (_ideasActiveTab === 'forecast') {
+            renderIdeasForecastPane();
         }
     } catch (err) {
         console.error('Error cargando radar de Ideas:', err);
     }
+}
+
+function switchIdeasTab(tab) {
+    _ideasActiveTab = tab === 'forecast' ? 'forecast' : 'planner';
+    document.querySelectorAll('.ideas-view-tab[data-ideas-tab]').forEach(btn => {
+        btn.classList.toggle('is-active', btn.getAttribute('data-ideas-tab') === _ideasActiveTab);
+    });
+    const plannerPane = document.getElementById('ideasPlannerPane');
+    const forecastPane = document.getElementById('ideasForecastPane');
+    if (plannerPane) plannerPane.hidden = _ideasActiveTab !== 'planner';
+    if (forecastPane) forecastPane.hidden = _ideasActiveTab !== 'forecast';
+    if (_ideasActiveTab === 'forecast') {
+        renderIdeasForecastPane();
+    }
+}
+
+function selectIdeasForecastMonth(monthIdx) {
+    _ideasForecastMonth = Math.max(0, Math.min(11, Number(monthIdx) || 0));
+    if (_ideasForecastTier === 'ordered' && _ideasForecastMonth !== new Date().getMonth()) {
+        _ideasForecastTier = 'all';
+    }
+    renderIdeasForecastPane();
+}
+
+function selectIdeasForecastRegion(region) {
+    _ideasForecastRegion = region || '';
+    renderIdeasForecastPane();
+}
+
+function selectIdeasForecastTier(tier) {
+    _ideasForecastTier = tier || 'all';
+    renderIdeasForecastPane();
+}
+
+function filterIdeasForecast(query) {
+    _ideasForecastQuery = String(query || '');
+    const clearBtn = document.getElementById('clearIdeasFcSearchBtn');
+    if (clearBtn) clearBtn.style.display = _ideasForecastQuery.length > 0 ? 'inline-flex' : 'none';
+    renderIdeasForecastListOnly();
+}
+
+function clearIdeasForecastSearch() {
+    _ideasForecastQuery = '';
+    const input = document.getElementById('ideasFcSearchInput');
+    if (input) {
+        input.value = '';
+        input.focus();
+    }
+    const clearBtn = document.getElementById('clearIdeasFcSearchBtn');
+    if (clearBtn) clearBtn.style.display = 'none';
+    renderIdeasForecastListOnly();
+}
+
+function _getFilteredForecastData() {
+    const base = computeMonthlyForecast(_currentIdeasAnalysis || [], _ideasForecastMonth, _lastIdeasVisitNotes);
+    const regionItems = _ideasForecastRegion
+        ? base.items.filter(it => matchesRegion(it.province, it.location, _ideasForecastRegion))
+        : base.items;
+    const probRegion = regionItems.filter(i => i.tier === 'high' || i.tier === 'medium');
+    const counts = {
+        all: probRegion.length,
+        high: regionItems.filter(i => i.tier === 'high').length,
+        medium: regionItems.filter(i => i.tier === 'medium').length,
+        ordered: regionItems.filter(i => i.tier === 'ordered').length
+    };
+    const potential = Math.round(probRegion.reduce((s, i) => s + (i.estimatedAmount || 0), 0));
+    return { ...base, regionItems, counts, potential };
+}
+
+function _buildForecastListHtml(data) {
+    const q = normIdeasText(_ideasForecastQuery);
+    const tierFiltered = data.regionItems.filter(it => {
+        if (_ideasForecastTier === 'all') return it.tier === 'high' || it.tier === 'medium';
+        return it.tier === _ideasForecastTier;
+    });
+    const list = q ? tierFiltered.filter(it => it.searchKey.includes(q)) : tierFiltered;
+
+    if (list.length === 0) {
+        return `<div class="ideas-fc-empty">
+            <span class="material-icons-round">event_busy</span>
+            <p>${q ? 'No hay clientes que coincidan con tu búsqueda.' : `No hay clientes previstos en ${escapeIdeasHtml(data.monthLabel)} con este filtro.`}</p>
+        </div>`;
+    }
+
+    return list.map(it => {
+        const tierLabel = it.tier === 'high' ? 'ALTA' : (it.tier === 'medium' ? 'MEDIA' : 'YA PIDIÓ');
+        const lastStr = it.lastOrderDate
+            ? `${String(it.lastOrderDate.getDate()).padStart(2, '0')}/${String(it.lastOrderDate.getMonth() + 1).padStart(2, '0')}/${String(it.lastOrderDate.getFullYear()).slice(-2)}`
+            : '—';
+        const codeAttr = escapeIdeasHtml(it.code || '');
+        const hasCode = Boolean(it.code);
+        return `
+            <button type="button" class="ideas-fc-item is-${it.tier}" data-client-code="${codeAttr}" ${hasCode ? `onclick="if(window.injectClientModals) window.injectClientModals(); if(typeof window.openClientDetailModal==='function') window.openClientDetailModal(this.dataset.clientCode);"` : 'disabled'}>
+                <div class="ideas-fc-item-main">
+                    <div class="ideas-fc-item-top">
+                        <span class="ideas-fc-name">${escapeIdeasHtml(it.name)}</span>
+                        <span class="ideas-fc-badge is-${it.tier}">${tierLabel}</span>
+                    </div>
+                    <div class="ideas-fc-reason">${escapeIdeasHtml(it.reason)}</div>
+                    <div class="ideas-fc-meta">
+                        ${it.location ? `<span>${escapeIdeasHtml(it.location)}</span><span>·</span>` : ''}
+                        <span>Últ. ${lastStr}</span>
+                    </div>
+                </div>
+                <div class="ideas-fc-item-right">
+                    <span class="ideas-fc-amount">~${formatCurrency(it.estimatedAmount)}</span>
+                    ${it.tier !== 'ordered' ? `<span class="ideas-fc-score">${it.score} pts</span>` : ''}
+                </div>
+            </button>
+        `;
+    }).join('');
+}
+
+function renderIdeasForecastListOnly() {
+    const listWrap = document.getElementById('ideasForecastListWrap');
+    if (!listWrap) return;
+    const data = _getFilteredForecastData();
+    listWrap.innerHTML = _buildForecastListHtml(data);
+}
+
+function _getHistorySpanLabel(scoredPatterns) {
+    const years = [];
+    let totalOrders = 0;
+    (Array.isArray(scoredPatterns) ? scoredPatterns : []).forEach(p => {
+        totalOrders += (p.orderCount || 0);
+        (p.events || []).forEach(ev => {
+            if (ev.date) years.push(ev.date.getFullYear());
+        });
+    });
+    if (years.length === 0) return 'Basada en fechas reales, ciclo y avisos';
+    const minY = Math.min(...years);
+    const maxY = Math.max(...years);
+    return `Historial completo ${minY}–${maxY} · ${totalOrders} pedidos analizados`;
+}
+
+async function renderIdeasForecastPane() {
+    const pane = document.getElementById('ideasForecastPane');
+    if (!pane) return;
+
+    if (!Array.isArray(_currentIdeasAnalysis)) {
+        pane.innerHTML = `<div class="ideas-fc-empty"><p>Analizando historial de pedidos...</p></div>`;
+        await runIdeasAnalysis();
+    }
+
+    const curMonth = new Date().getMonth();
+    const data = _getFilteredForecastData();
+    const regions = [
+        { key: '', label: 'Todas' },
+        { key: 'ASTURIAS', label: 'Asturias' },
+        { key: 'CANTABRIA', label: 'Cantabria' },
+        { key: 'LEÓN', label: 'León' },
+        { key: 'GALICIA', label: 'Galicia' }
+    ];
+
+    pane.innerHTML = `
+        <div class="ideas-forecast-card">
+            <div class="ideas-fc-head">
+                <div class="ideas-fc-icon-box">
+                    <span class="material-icons-round">event_available</span>
+                </div>
+                <div class="ideas-fc-head-text">
+                    <p class="ideas-fc-title">Previsión · ${escapeIdeasHtml(data.monthLabel)}</p>
+                    <p class="ideas-fc-subtitle">${_getHistorySpanLabel(_currentIdeasAnalysis)}</p>
+                </div>
+            </div>
+
+            <div class="ideas-fc-months-grid" role="group" aria-label="Elegir mes">
+                ${FORECAST_MONTH_SHORT.map((lbl, idx) => `
+                    <button type="button" class="ideas-fc-month-btn ${idx === _ideasForecastMonth ? 'is-active' : ''} ${idx === curMonth ? 'is-current' : ''}" onclick="selectIdeasForecastMonth(${idx})">
+                        <span>${lbl}</span>
+                    </button>
+                `).join('')}
+            </div>
+
+            <div class="ideas-fc-region-row" role="group" aria-label="Filtrar por comunidad">
+                ${regions.map(r => `
+                    <button type="button" class="ideas-fc-reg-btn ${r.key === _ideasForecastRegion ? 'is-active' : ''}" data-fc-region="${escapeIdeasHtml(r.key)}" onclick="selectIdeasForecastRegion(this.dataset.fcRegion)">${r.label}</button>
+                `).join('')}
+            </div>
+
+            <div class="ideas-fc-summary">
+                <div class="ideas-fc-sum-col">
+                    <span class="ideas-fc-sum-val">${data.counts.all}</span>
+                    <span class="ideas-fc-sum-lbl">${data.counts.all === 1 ? 'cliente factible' : 'clientes factibles'}</span>
+                </div>
+                <div class="ideas-fc-sum-divider"></div>
+                <div class="ideas-fc-sum-col is-right">
+                    <span class="ideas-fc-sum-val is-blue">~${formatCurrency(data.potential)}</span>
+                    <span class="ideas-fc-sum-lbl">potencial estimado</span>
+                </div>
+            </div>
+
+            <div class="ideas-fc-tier-row">
+                <button type="button" class="ideas-fc-tier-btn ${_ideasForecastTier === 'all' ? 'is-active' : ''}" onclick="selectIdeasForecastTier('all')">Todos <span>${data.counts.all}</span></button>
+                <button type="button" class="ideas-fc-tier-btn is-high ${_ideasForecastTier === 'high' ? 'is-active' : ''}" onclick="selectIdeasForecastTier('high')">Alta <span>${data.counts.high}</span></button>
+                <button type="button" class="ideas-fc-tier-btn is-medium ${_ideasForecastTier === 'medium' ? 'is-active' : ''}" onclick="selectIdeasForecastTier('medium')">Media <span>${data.counts.medium}</span></button>
+                ${data.counts.ordered > 0 ? `<button type="button" class="ideas-fc-tier-btn is-ordered ${_ideasForecastTier === 'ordered' ? 'is-active' : ''}" onclick="selectIdeasForecastTier('ordered')">Ya pidieron <span>${data.counts.ordered}</span></button>` : ''}
+            </div>
+
+            <div class="pro-search-bar ideas-fc-search">
+                <span class="material-icons-round pro-search-icon">search</span>
+                <input type="text" id="ideasFcSearchInput" class="pro-search-input" value="${escapeIdeasHtml(_ideasForecastQuery)}" placeholder="Buscar tienda, población o motivo..." oninput="filterIdeasForecast(this.value)" onkeydown="if(event.key==='Enter') this.blur()">
+                <div class="pro-search-actions">
+                    <button type="button" id="clearIdeasFcSearchBtn" class="pro-search-clear-btn" style="display: ${_ideasForecastQuery ? 'inline-flex' : 'none'};" onclick="clearIdeasForecastSearch()" title="Borrar búsqueda">
+                        <span class="material-icons-round">close</span>
+                    </button>
+                    <button type="button" class="pro-search-mic-btn" onclick="window.toggleVoiceDictation('ideasFcSearchInput', this)" title="Buscar por voz">
+                        <span class="material-icons-round">mic</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div id="ideasForecastListWrap" class="ideas-fc-list">
+            ${_buildForecastListHtml(data)}
+        </div>
+    `;
 }
 
 function renderIdeasRadarGrid(scoredPatterns) {
@@ -1302,6 +1899,22 @@ async function generateIdeasPlan() {
         const scored = await runIdeasAnalysis();
         renderIdeasRadarGrid(scored);
 
+        // Mostrar rango real de historial incluido (p. ej. 2023–2026)
+        const allYears = [];
+        let totalValuedOrders = 0;
+        scored.forEach(p => {
+            totalValuedOrders += (p.orderCount || 0);
+            (p.events || []).forEach(ev => {
+                if (ev.date) allYears.push(ev.date.getFullYear());
+            });
+        });
+        const scopeEl = document.getElementById('ideasHistoryScopeLabel');
+        if (scopeEl && allYears.length > 0) {
+            const minY = Math.min(...allYears);
+            const maxY = Math.max(...allYears);
+            scopeEl.textContent = `Historial completo analizado: ${minY}–${maxY} (${totalValuedOrders} pedidos)`;
+        }
+
         if (_ideasSelectedMode === 'nearby') {
             await generateNearbyPlan(scored, container);
             return;
@@ -1313,13 +1926,17 @@ async function generateIdeasPlan() {
         }
         candidatos.sort((a, b) => b.score - a.score);
 
-        // Si en modo mixto no hay activos prioritarios en la región pero sí prospectos, permitir ruta de prospección
+        // Si en modo mixto no hay activos prioritarios en la región, incluir clientes sin compra hace ≥90d y prospectos
         if (candidatos.length === 0 && _ideasSelectedMode === 'mixed') {
             candidatos = scored.filter(p =>
-                p.isProspect &&
                 !p.recentlyVisited &&
-                (!_ideasSelectedRegion || matchesRegion(p.province, p.location, _ideasSelectedRegion))
-            );
+                (!_ideasSelectedRegion || matchesRegion(p.province, p.location, _ideasSelectedRegion)) &&
+                (p.isProspect || (p.daysSinceLastOrder !== null && p.daysSinceLastOrder >= 90))
+            ).map(p => (p.isProspect ? p : {
+                ...p,
+                isRecovery: true,
+                reason: p.dueAlertNote ? p.reason : `Reactivación — ${p.daysSinceLastOrder} días sin comprar`
+            }));
         }
 
         if (candidatos.length === 0) {
@@ -1548,6 +2165,8 @@ function renderIdeasPlanResults(plan, allScoredPatterns = [], mode = 'priority')
                             }
                             if (c.isProspect) {
                                 badges.push(`<span class="ideas-tag is-prospect">Prospección</span>`);
+                            } else if (c.isRecovery) {
+                                badges.push(`<span class="ideas-tag is-recovery">Reactivación</span>`);
                             } else if (c.timingConfidence === 'estable') {
                                 badges.push(`<span class="ideas-tag is-stable">Timing estable</span>`);
                             }
@@ -1671,10 +2290,11 @@ function renderIdeasPlanResults(plan, allScoredPatterns = [], mode = 'priority')
     const totalPlanned = plan.reduce((s, d) => s + d.clients.length, 0);
     const totalActiveAnalyzed = allScoredPatterns.filter(p => !p.isProspect && p.orderCount >= 2).length;
     const totalProspectsPlanned = plan.reduce((s, d) => s + d.clients.filter(c => c.isProspect).length, 0);
+    const totalRecoveryPlanned = plan.reduce((s, d) => s + d.clients.filter(c => c.isRecovery).length, 0);
 
     html += `
         <div class="ideas-footer-stats">
-            <p><strong>${totalPlanned}</strong> paradas planificadas · <strong>${totalActiveAnalyzed}</strong> clientes con timing aprendido${totalProspectsPlanned > 0 ? ` · <strong>${totalProspectsPlanned}</strong> de prospección` : ''}</p>
+            <p><strong>${totalPlanned}</strong> paradas planificadas · <strong>${totalActiveAnalyzed}</strong> clientes con timing aprendido${totalRecoveryPlanned > 0 ? ` · <strong>${totalRecoveryPlanned}</strong> de reactivación` : ''}${totalProspectsPlanned > 0 ? ` · <strong>${totalProspectsPlanned}</strong> de prospección` : ''}</p>
             <p style="opacity: 0.7; font-size: 0.7rem; margin-top: 4px;">El algoritmo ajusta automáticamente los ciclos con cada pedido y visita registrada</p>
         </div>
     `;
@@ -1913,6 +2533,13 @@ async function confirmIdeasQuickVisit() {
 
 // Globales
 window.renderIdeas = renderIdeas;
+window.switchIdeasTab = switchIdeasTab;
+window.selectIdeasForecastMonth = selectIdeasForecastMonth;
+window.selectIdeasForecastRegion = selectIdeasForecastRegion;
+window.selectIdeasForecastTier = selectIdeasForecastTier;
+window.filterIdeasForecast = filterIdeasForecast;
+window.clearIdeasForecastSearch = clearIdeasForecastSearch;
+window.computeMonthlyForecast = computeMonthlyForecast;
 window.selectIdeasDays = selectIdeasDays;
 window.selectIdeasStops = selectIdeasStops;
 window.selectIdeasRegion = selectIdeasRegion;

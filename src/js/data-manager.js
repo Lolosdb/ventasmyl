@@ -3254,148 +3254,18 @@ class DataManager {
         try {
             const targetYear = parseInt(year, 10);
             if (!targetYear || Number.isNaN(targetYear) || targetYear < 2000 || targetYear > 2100) {
-                return { success: false, message: "Año no válido para el resumen anual (debe estar entre 2000 y 2100)." };
+                return { success: false, message: "Año no válido para el informe anual (debe estar entre 2000 y 2100)." };
             }
-            if (typeof XLSX === 'undefined') {
-                return { success: false, message: "La librería Excel no está disponible todavía." };
+            if (typeof window.buildAnnualReportPdf !== 'function' || !(window.jspdf || window.jsPDF)) {
+                return { success: false, message: "El generador de PDF (jsPDF) no está disponible todavía." };
             }
-            console.log(`Generando resumen anual ${targetYear} para Drive...`);
-            const wb = XLSX.utils.book_new();
 
-            // --- HOJA 1: PEDIDOS ---
-            const allOrders = await this.getOrders();
-            const clients = await this.getClients();
-            const lookup = this.buildClientLookup(clients);
-
-            const currentYearOrders = allOrders.filter(o => {
-                return getYearFromDate(o.dateISO || o.date) === targetYear;
-            }).sort((a, b) => {
-                const numA = a.displayId || parseInt(String(a.id).split('-').pop(), 10) || 0;
-                const numB = b.displayId || parseInt(String(b.id).split('-').pop(), 10) || 0;
-                return numA - numB;
-            });
-
-            const ordersSheetData = currentYearOrders.map(o => {
-                const client = this.resolveClientForOrder(o, lookup) || {};
-                return {
-                    "Nº Pedido": o.displayId || String(o.id).split('-').pop(),
-                    "Fecha": o.dateISO || o.date,
-                    "Código Cliente": client.code || o.clientCode || "---",
-                    "Cliente": client.name || o.shop || o["Cliente"],
-                    "Importe": o.amount !== undefined ? o.amount : o["Importe"],
-                    "Población": client.location || "---",
-                    "Provincia": client.province || "---",
-                    "Nuevo Cliente?": (o.persistedIsNewClient || o["Nuevo Cliente?"] === "SI") ? "SI" : "NO",
-                    "Comentarios": o.comments || o["Comentarios"] || ""
-                };
-            });
-
-            const wsOrders = XLSX.utils.json_to_sheet(ordersSheetData);
-            XLSX.utils.book_append_sheet(wb, wsOrders, "Pedidos");
-
-            // --- HOJA 2: RESUMEN POR PROVINCIA Y TOTALES ---
-            const PROVINCES_TO_SHOW = ['ASTURIAS', 'CANTABRIA', 'LEÓN', 'GALICIA'];
-            const statsByProv = {};
-            PROVINCES_TO_SHOW.forEach(p => statsByProv[p] = { Provincia: p, "Ventas Totales": 0, "Nº Pedidos": 0, "Ticket Medio": 0 });
-
-            let totalVentasYear = 0;
-            currentYearOrders.forEach(o => {
-                const amt = parseFloat(o.amount !== undefined ? o.amount : o["Importe"]) || 0;
-                totalVentasYear += amt;
-                const client = this.resolveClientForOrder(o, lookup);
-                if (client && client.province) {
-                    let prov = client.province.trim().toUpperCase();
-                    if (prov === 'LEON') prov = 'LEÓN';
-                    if (prov === 'PALENCIA' || prov === 'ZAMORA') prov = 'LEÓN';
-                    if (
-                        prov === 'LUGO' ||
-                        prov === 'A CORUÑA' ||
-                        prov === 'CORUÑA' ||
-                        prov === 'LA CORUÑA' ||
-                        prov === 'OURENSE' ||
-                        prov === 'ORENSE' ||
-                        prov === 'PONTEVEDRA'
-                    ) {
-                        prov = 'GALICIA';
-                    }
-
-                    if (statsByProv[prov]) {
-                        statsByProv[prov]["Ventas Totales"] += amt;
-                        statsByProv[prov]["Nº Pedidos"] += 1;
-                    }
-                }
-            });
-
-            PROVINCES_TO_SHOW.forEach(p => {
-                if (statsByProv[p]["Nº Pedidos"] > 0) {
-                    statsByProv[p]["Ticket Medio"] = statsByProv[p]["Ventas Totales"] / statsByProv[p]["Nº Pedidos"];
-                }
-            });
-
-            const resumenData = Object.values(statsByProv);
-            // Añadir fila de totales generales (protegiendo división por cero si no hay pedidos)
-            const avgOrderTicket = currentYearOrders.length > 0 ? (totalVentasYear / currentYearOrders.length) : 0;
-            resumenData.push({ Provincia: "TOTAL GENERAL", "Ventas Totales": totalVentasYear, "Nº Pedidos": currentYearOrders.length, "Ticket Medio": avgOrderTicket });
-
-            // Clientes nuevos únicos en el año
-            const newClientKeys = new Set();
-            currentYearOrders.forEach(o => {
-                if (o.persistedIsNewClient || o["Nuevo Cliente?"] === "SI") {
-                    const matched = this.resolveClientForOrder(o, lookup);
-                    const code = matched?.code || o.clientCode || '';
-                    const key = code ? `code_${String(code).trim()}` : `shop_${normalizeTextKey(matched?.name || o.shop || o["Cliente"] || '')}`;
-                    if (key && key !== 'shop_') newClientKeys.add(key);
-                }
-            });
-            const newClientsCount = newClientKeys.size;
-            resumenData.push({});
-            resumenData.push({ Provincia: "Clientes Nuevos en el Año", "Ventas Totales": newClientsCount });
-
-            const wsResumen = XLSX.utils.json_to_sheet(resumenData);
-            XLSX.utils.book_append_sheet(wb, wsResumen, "Resumen Provincias");
-
-            // --- HOJA 3: RANKING CLIENTES ---
-            const ranking = await this.getYearlyRanking(targetYear);
-            const rankingRows = ranking.map(r => ({
-                "Puesto": r.rank,
-                "Cliente": r.name,
-                "Importe Total": r.amount
-            }));
-            const wsRanking = XLSX.utils.json_to_sheet(rankingRows);
-            XLSX.utils.book_append_sheet(wb, wsRanking, "Ranking Clientes");
-
-            // --- HOJA 4: VISTA FACTURA (HISTÓRICO) ---
-            const invoiceHistory = await this.getInvoiceHistory();
-            const months = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-            const facturaYears = Object.keys(invoiceHistory).sort();
-
-            const facturaRows = months.map((m, mIdx) => {
-                const row = { "MES": m };
-                facturaYears.forEach(y => {
-                    row[y] = (Array.isArray(invoiceHistory[y]) && invoiceHistory[y][mIdx]) || 0;
-                });
-                return row;
-            });
-            const wsFactura = XLSX.utils.json_to_sheet(facturaRows);
-            XLSX.utils.book_append_sheet(wb, wsFactura, "Vista Factura");
-
-            // --- HOJA 5: VISTA VENTAS (HISTÓRICO) ---
-            const salesHistory = await this.getSalesHistory();
-            const salesYears = Object.keys(salesHistory).sort();
-
-            const salesRows = months.map((m, mIdx) => {
-                const row = { "MES": m };
-                salesYears.forEach(y => {
-                    row[y] = (Array.isArray(salesHistory[y]) && salesHistory[y][mIdx]) || 0;
-                });
-                return row;
-            });
-            const wsSales = XLSX.utils.json_to_sheet(salesRows);
-            XLSX.utils.book_append_sheet(wb, wsSales, "Vista Ventas");
-
-            // --- ENVIO A DRIVE ---
-            const wbOut = XLSX.write(wb, { bookType: 'xlsx', type: 'base64' });
-            const filename = `Resumen_${targetYear}.xlsx`;
+            console.log(`Generando informe anual PDF ${targetYear} para Drive...`);
+            const built = await window.buildAnnualReportPdf(targetYear);
+            if (!built || !built.base64) {
+                throw new Error("No se pudo generar el contenido del PDF anual.");
+            }
+            const filename = built.filename || `Informe_Anual_${targetYear}.pdf`;
 
             // Usar la URL guardada en localStorage o el respaldo DEFAULT_SCRIPT_URL (common.js)
             let scriptUrl = (localStorage.getItem('apps_script_url') || '').trim();
@@ -3410,18 +3280,17 @@ class DataManager {
             const uploadUrl = `${scriptUrl}?action=save&filename=${encodeURIComponent(filename)}`;
             const json = await this._safeFetchJson(uploadUrl, {
                 method: 'POST',
-                body: wbOut
+                body: built.base64
             });
 
             if (json.status === 'success' || json.success) {
-                console.log(`Resumen ${targetYear} guardado con éxito en Drive.`);
+                console.log(`Informe PDF ${targetYear} guardado con éxito en Drive (${filename}).`);
                 return { success: true, filename, year: targetYear };
             } else {
-                throw new Error(json.message || "Error al subir resumen a Drive");
+                throw new Error(json.message || "Error al subir el informe PDF a Drive");
             }
-
         } catch (error) {
-            console.error("Error generating annual summary:", error);
+            console.error("Error generating annual PDF summary:", error);
             return { success: false, message: error.message };
         }
     }
@@ -3432,7 +3301,7 @@ class DataManager {
         // Solo se dispara automáticamente en enero para el año ya cerrado
         if (now.getMonth() !== 0) return { triggered: false };
         if (typeof navigator !== 'undefined' && navigator.onLine === false) return { triggered: false };
-        if (typeof XLSX === 'undefined') return { triggered: false };
+        if (typeof window.buildAnnualReportPdf !== 'function' || !(window.jspdf || window.jsPDF)) return { triggered: false };
 
         this._annualSummaryInFlight = true;
         try {
