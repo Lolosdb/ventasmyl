@@ -1417,7 +1417,7 @@ function injectAnnualSummaryModal() {
                 </div>
                 <div style="padding: 20px; background: var(--surface-card, #ffffff);">
                     <p style="font-size: 0.85rem; color: var(--text-muted, #64748b); margin: 0 0 14px; font-weight: 600; line-height: 1.45;">
-                        ¿De qué año deseas generar el <strong>Informe Anual completo en PDF</strong> (balance, diagnóstico Bien/Regular/Mal, objetivos, zonas, subidas, caídas y perdidos)?
+                        ¿De qué año deseas generar el <strong>Informe Ejecutivo Anual en PDF</strong> (5 páginas A4: balance, salud de cartera, diagnóstico, trimestres, zonas, subidas/caídas/perdidos y hoja de ruta con consejos para el año siguiente)?
                     </p>
                     <div class="sys-field-group" style="margin-bottom: 16px;">
                         <label class="sys-field-label" for="annualSummaryYearInput">Año del informe (YYYY)</label>

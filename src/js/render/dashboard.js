@@ -324,7 +324,7 @@ async function renderDash(isBack = false) {
     let showAnnualClosingBanner = false;
     const annualPrevYear = todayDate.getFullYear() - 1;
     if (todayDate.getMonth() === 0 && annualPrevYear >= 2000) {
-        const dismissedKey = `annual_full_report_dismissed_${annualPrevYear}`;
+        const dismissedKey = `annual_pdf_report_dismissed_${annualPrevYear}`;
         const dismissedCfg = (dataManager && dataManager.db && typeof dataManager.db.get === 'function')
             ? await dataManager.db.get('config', dismissedKey)
             : null;
@@ -416,22 +416,22 @@ async function renderDash(isBack = false) {
         ` : ''}
 
         ${showAnnualClosingBanner ? `
-        <div id="annualClosingReportBanner" style="display:flex;flex-direction:column;gap:12px;padding:14px 16px;margin-bottom:14px;border-radius:16px;background:${isDarkDash ? 'rgba(59,130,246,0.14)' : '#eff6ff'};border:1px solid ${isDarkDash ? 'rgba(96,165,250,0.38)' : '#bfdbfe'};box-shadow:${isDarkDash ? '0 4px 16px rgba(15,23,42,0.35)' : '0 2px 10px rgba(37,99,235,0.08)'};">
+        <div id="annualClosingReportBanner" style="display:flex;flex-direction:column;gap:12px;padding:14px 16px;margin-bottom:14px;border-radius:16px;background:${isDarkDash ? 'rgba(14,165,233,0.16)' : '#f0f9ff'};border:1px solid ${isDarkDash ? 'rgba(56,189,248,0.4)' : '#bae6fd'};box-shadow:${isDarkDash ? '0 4px 16px rgba(15,23,42,0.35)' : '0 2px 10px rgba(2,132,199,0.09)'};">
             <div style="display:flex;align-items:flex-start;gap:12px;">
-                <div style="width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:${isDarkDash ? 'rgba(59,130,246,0.25)' : '#dbeafe'};color:${isDarkDash ? '#93c5fd' : '#1d4ed8'};">
-                    <span class="material-icons-round" style="font-size:22px;">summarize</span>
+                <div style="width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:${isDarkDash ? 'rgba(14,165,233,0.28)' : '#dbeafe'};color:${isDarkDash ? '#7dd3fc' : '#0369a1'};">
+                    <span class="material-icons-round" style="font-size:22px;">picture_as_pdf</span>
                 </div>
                 <div style="flex:1;min-width:0;">
-                    <div style="font-size:15px;font-weight:800;line-height:1.25;color:${isDarkDash ? '#f8fafc' : '#1e3a8a'};">Cierre anual ${annualPrevYear} disponible</div>
-                    <div style="margin-top:3px;font-size:13px;line-height:1.35;color:${isDarkDash ? '#cbd5e1' : '#334155'};">Descarga el Informe Completo del 1 ene al 31 dic ${annualPrevYear}.</div>
+                    <div style="font-size:15px;font-weight:800;line-height:1.25;color:${isDarkDash ? '#f8fafc' : '#0c4a6e'};">Informe anual ${annualPrevYear} en PDF</div>
+                    <div style="margin-top:3px;font-size:13px;line-height:1.35;color:${isDarkDash ? '#cbd5e1' : '#334155'};">Balance completo, conclusiones y plan para mejorar en ${annualPrevYear + 1} (5 páginas A4).</div>
                 </div>
             </div>
             <div style="display:flex;gap:10px;width:100%;">
-                <button type="button" onclick="openAnnualClosingReport(${annualPrevYear})" style="flex:1.4;min-height:44px;padding:10px 14px;border:none;border-radius:12px;background:#2563eb;color:#ffffff;font-size:14px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;">
-                    <span class="material-icons-round" style="font-size:18px;">description</span>
-                    <span>Abrir informe</span>
+                <button type="button" onclick="downloadAnnualClosingPdf(${annualPrevYear}, this)" style="flex:1.45;min-height:44px;padding:10px 14px;border:none;border-radius:12px;background:#0284c7;color:#ffffff;font-size:14px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;">
+                    <span class="material-icons-round" style="font-size:18px;">download</span>
+                    <span>Descargar PDF</span>
                 </button>
-                <button type="button" onclick="dismissAnnualReportBanner(${annualPrevYear})" style="flex:0.8;min-height:44px;padding:10px 12px;border:1px solid ${isDarkDash ? 'rgba(148,163,184,0.4)' : '#cbd5e1'};border-radius:12px;background:${isDarkDash ? 'rgba(15,23,42,0.55)' : '#ffffff'};color:${isDarkDash ? '#e2e8f0' : '#475569'};font-size:14px;font-weight:700;cursor:pointer;">
+                <button type="button" onclick="dismissAnnualReportBanner(${annualPrevYear})" style="flex:0.75;min-height:44px;padding:10px 12px;border:1px solid ${isDarkDash ? 'rgba(148,163,184,0.4)' : '#cbd5e1'};border-radius:12px;background:${isDarkDash ? 'rgba(15,23,42,0.55)' : '#ffffff'};color:${isDarkDash ? '#e2e8f0' : '#475569'};font-size:14px;font-weight:700;cursor:pointer;">
                     Ocultar
                 </button>
             </div>
@@ -559,7 +559,7 @@ async function renderDash(isBack = false) {
                     <button class="icon-btn" onclick="closeReportModal()"><span class="material-icons-round">close</span></button>
                 </div>
                 <div class="modal-body">
-                    <p class="text-sm text-gray mb-4">Descarga un documento Excel de Inteligencia Comercial basado en el periodo elegido frente al año anterior.</p>
+                    <p class="text-sm text-gray mb-4">Descarga el <strong>Informe Ejecutivo Anual en PDF</strong> (5 páginas A4 con diagnóstico, conclusiones y plan de mejora para el año siguiente) o exporta los datos brutos del periodo a Excel.</p>
                     <div class="flex gap-4 mb-4">
                         <div class="form-group flex-1">
                             <label class="form-label">Desde</label>
@@ -570,6 +570,10 @@ async function renderDash(isBack = false) {
                             <input type="date" id="reportEndDate" class="form-input" value="${year < todayDate.getFullYear() ? `${year}-12-31` : _toLocalISODate(new Date())}">
                         </div>
                     </div>
+                    <button type="button" style="width: 100%; min-height: 46px; margin-bottom: 10px; padding: 12px 16px; border: none; border-radius: 12px; background: linear-gradient(135deg, #009ee3 0%, #0284c7 100%); color: #ffffff; font-family: inherit; font-size: 0.95rem; font-weight: 800; box-shadow: 0 4px 12px rgba(2, 132, 199, 0.25); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px;" onclick="downloadStrategicReportPdf(this)">
+                        <span class="material-icons-round" style="font-size: 20px;">picture_as_pdf</span>
+                        <span>Descargar Informe Ejecutivo PDF</span>
+                    </button>
                     <div class="flex gap-3">
                         <button class="btn-premium-secondary flex-1" onclick="previewReport()">
                             <span class="material-icons-round">visibility</span>
@@ -1040,12 +1044,52 @@ function dismissWeeklyDueBanner() {
 }
 window.dismissWeeklyDueBanner = dismissWeeklyDueBanner;
 
+async function downloadAnnualClosingPdf(year, btn = null) {
+    const targetYear = parseInt(year, 10) || (new Date().getFullYear() - 1);
+    if (typeof window.downloadAnnualReportPdf !== 'function') {
+        alert("El generador de PDF todavía no está cargado. Actualiza la app e inténtalo de nuevo.");
+        return;
+    }
+    const origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="material-icons-round" style="font-size:18px;">hourglass_top</span><span>Generando PDF...</span>';
+    }
+    try {
+        const res = await window.downloadAnnualReportPdf(targetYear);
+        if (res && res.success) {
+            if (targetYear < new Date().getFullYear()) {
+                await dismissAnnualReportBanner(targetYear);
+            }
+            alert(`Informe anual PDF (${res.filename}) descargado correctamente.`);
+        }
+    } catch (e) {
+        console.error('Error descargando informe anual PDF:', e);
+        alert("Error al generar el PDF: " + (e.message || e));
+    } finally {
+        if (btn && document.body.contains(btn)) {
+            btn.disabled = false;
+            btn.innerHTML = origHtml;
+        }
+    }
+}
+
+async function downloadStrategicReportPdf(btn = null) {
+    const endEl = document.getElementById('reportEndDate');
+    const startEl = document.getElementById('reportStartDate');
+    const refVal = (endEl && endEl.value) || (startEl && startEl.value) || '';
+    const m = String(refVal).match(/^(\d{4})-/);
+    const targetYear = m ? parseInt(m[1], 10) : (new Date().getMonth() === 0 ? new Date().getFullYear() - 1 : new Date().getFullYear());
+    closeReportModal();
+    await downloadAnnualClosingPdf(targetYear, btn);
+}
+
 async function dismissAnnualReportBanner(year) {
     const targetYear = parseInt(year, 10);
     if (targetYear && dataManager && dataManager.db && typeof dataManager.db.put === 'function') {
         try {
             await dataManager.db.put('config', {
-                key: `annual_full_report_dismissed_${targetYear}`,
+                key: `annual_pdf_report_dismissed_${targetYear}`,
                 done: true,
                 timestamp: new Date().toISOString()
             });
@@ -1062,6 +1106,8 @@ window.initDashCharts = initDashCharts;
 window.openReportModal = openReportModal;
 window.closeReportModal = closeReportModal;
 window.openAnnualClosingReport = openAnnualClosingReport;
+window.downloadAnnualClosingPdf = downloadAnnualClosingPdf;
+window.downloadStrategicReportPdf = downloadStrategicReportPdf;
 window.dismissAnnualReportBanner = dismissAnnualReportBanner;
 
 // --- CALENDARIO VISUAL INTERACTIVO ---
@@ -1601,13 +1647,6 @@ async function generateStrategicReport() {
             alert("No se pudo descargar el archivo Excel. Inténtalo de nuevo.");
         }
         if (writeOk) {
-            const fullYearMatch = String(start || '').trim().match(/^(\d{4})-01-01$/);
-            if (fullYearMatch) {
-                const reportYear = parseInt(fullYearMatch[1], 10);
-                if (String(end || '').trim() === `${reportYear}-12-31` && reportYear < new Date().getFullYear()) {
-                    await dismissAnnualReportBanner(reportYear);
-                }
-            }
             closeReportModal();
         }
     } catch (e) {

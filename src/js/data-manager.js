@@ -3308,7 +3308,9 @@ class DataManager {
             const targetYear = now.getFullYear() - 1;
             const doneKey = `annual_summary_done_${targetYear}`;
             const alreadyDone = await this.db.get('config', doneKey);
-            if (alreadyDone && alreadyDone.done) return { triggered: false, skipped: true };
+            if (alreadyDone && alreadyDone.done && String(alreadyDone.filename || '').toLowerCase().endsWith('.pdf')) {
+                return { triggered: false, skipped: true };
+            }
 
             const orders = await this.getOrders();
             const hasOrdersInYear = Array.isArray(orders) && orders.some(o => getYearFromDate(o.dateISO || o.date) === targetYear);
