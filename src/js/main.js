@@ -100,6 +100,7 @@ function _tryCloseTopModalForBack() {
         ['deptDetailModal', 'closeDeptDetailModal'],
         ['prospectModal', 'closeProspectModal'],
         ['prospectDetailModal', 'closeProspectDetailModal'],
+        ['clientCleanupModal', 'closeClientCleanupModal'],
         ['newClientModal', 'closeNewClientModal'],
         ['clientDetailModal', 'closeClientDetailModal'],
         ['newOrderModal', 'closeNewOrderModal'],

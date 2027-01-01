@@ -209,6 +209,7 @@ function analyzeClientPatterns(clients, orders, visitNotes = []) {
 
     (clients || []).forEach(client => {
         if (typeof window.isPlaceholderClient === 'function' && window.isPlaceholderClient(client)) return;
+        if (typeof window.isInactiveClient === 'function' && window.isInactiveClient(client)) return;
         const hasCode = client.code !== undefined && client.code !== null && String(client.code).trim() !== '';
         const codeKey = hasCode ? `code_${String(client.code).trim()}` : '';
         const nameKey = normalizeTextKey(client.name) ? `shop_${normalizeTextKey(client.name)}` : '';
@@ -2860,6 +2861,7 @@ window.computeDueCycleSummary = function(clients, orders) {
     (clients || []).forEach(c => {
         if (!c || !c.code) return;
         if (typeof window.isPlaceholderClient === 'function' && window.isPlaceholderClient(c)) return;
+        if (typeof window.isInactiveClient === 'function' && window.isInactiveClient(c)) return;
         const code = String(c.code).trim();
         const cOrders = ordersByCode.get(code) || [];
         if (cOrders.length === 0) return;

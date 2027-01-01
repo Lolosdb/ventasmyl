@@ -28,6 +28,22 @@ function isPlaceholderClient(clientOrName) {
 }
 window.isPlaceholderClient = isPlaceholderClient;
 
+function normalizeClientStatus(status) {
+    const s = String(status || '').trim().toLowerCase();
+    if (s === 'cerrado' || s === 'baja') return 'cerrado';
+    if (s === 'jubilado') return 'jubilado';
+    return 'activo';
+}
+window.normalizeClientStatus = normalizeClientStatus;
+
+function isInactiveClient(clientOrObj) {
+    if (!clientOrObj || typeof clientOrObj !== 'object') return false;
+    if (clientOrObj.closed === true) return true;
+    const s = String(clientOrObj.status || '').trim().toLowerCase();
+    return s === 'cerrado' || s === 'jubilado' || s === 'baja';
+}
+window.isInactiveClient = isInactiveClient;
+
 /**
  * Normaliza la comunidad/región de un posible cliente a uno de los valores canónicos:
  * 'ASTURIAS' | 'CANTABRIA' | 'LEON' | 'GALICIA' (por defecto 'ASTURIAS').
@@ -1450,6 +1466,28 @@ class DataManager {
         // Sincronizar en segundo plano sin bloquear la UI
         this.flushPendingClientSync().catch(err => {
             console.warn('[Cola Sync] Error sincronizando notas rápidas en segundo plano:', err);
+        });
+        return { success: true, client: updatedClient };
+    }
+
+    async saveClientStatus(clientCode, newStatus) {
+        const client = await this.getClientByCode(clientCode);
+        if (!client) return { success: false, message: "Cliente no encontrado" };
+
+        const normStatus = normalizeClientStatus(newStatus);
+        const updatedClient = {
+            ...client,
+            status: normStatus,
+            closed: normStatus !== 'activo',
+            pendingSync: true,
+            updatedAt: new Date().toISOString()
+        };
+
+        await this.db.put('clients', updatedClient);
+        await this.enqueueClientSyncOp({ type: 'upsert', originalCode: client.code, data: updatedClient });
+
+        this.flushPendingClientSync().catch(err => {
+            console.warn('[Cola Sync] Error sincronizando estado de cliente en segundo plano:', err);
         });
         return { success: true, client: updatedClient };
     }

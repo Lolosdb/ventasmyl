@@ -227,9 +227,9 @@ async function renderDash(isBack = false) {
 
     const headerHtml = getCommonHeaderHtml('Dash', {
         extraAction: `
-            <button type="button" class="btn-header-pill btn-dash-report-pill" onclick="openReportModal()" title="Informe Completo">
+            <button type="button" class="totales-diag-header-btn" onclick="openReportModal()" title="Informe Completo" aria-label="Abrir Informe Completo">
                 <span class="material-icons-round">analytics</span>
-                <span class="btn-dash-report-label">Informe Completo</span>
+                <span>Informe Completo</span>
             </button>
         `
     });
@@ -423,7 +423,7 @@ async function renderDash(isBack = false) {
                 </div>
                 <div style="flex:1;min-width:0;">
                     <div style="font-size:15px;font-weight:800;line-height:1.25;color:${isDarkDash ? '#f8fafc' : '#0c4a6e'};">Informe anual ${annualPrevYear} en PDF</div>
-                    <div style="margin-top:3px;font-size:13px;line-height:1.35;color:${isDarkDash ? '#cbd5e1' : '#334155'};">Balance completo, conclusiones y plan para mejorar en ${annualPrevYear + 1} (5 páginas A4).</div>
+                    <div style="margin-top:3px;font-size:13px;line-height:1.35;color:${isDarkDash ? '#cbd5e1' : '#334155'};">Balance completo, conclusiones y plan para mejorar en ${annualPrevYear + 1} (7 páginas A4).</div>
                 </div>
             </div>
             <div style="display:flex;gap:10px;width:100%;">
@@ -559,7 +559,7 @@ async function renderDash(isBack = false) {
                     <button class="icon-btn" onclick="closeReportModal()"><span class="material-icons-round">close</span></button>
                 </div>
                 <div class="modal-body">
-                    <p class="text-sm text-gray mb-4">Descarga el <strong>Informe Ejecutivo Anual en PDF</strong> (5 páginas A4 con diagnóstico, conclusiones y plan de mejora para el año siguiente) o exporta los datos brutos del periodo a Excel.</p>
+                    <p class="text-sm text-gray mb-4">Descarga el <strong>Informe Ejecutivo Anual en PDF</strong> (7 páginas A4 con diagnóstico, conclusiones y plan de mejora para el año siguiente) o exporta los datos brutos del periodo a Excel.</p>
                     <div class="flex gap-4 mb-4">
                         <div class="form-group flex-1">
                             <label class="form-label">Desde</label>

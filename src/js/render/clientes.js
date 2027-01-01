@@ -68,7 +68,13 @@ async function renderClientes(isBack = false) {
     }
     if (typeof updateHistoryState === 'function') updateHistoryState('clientes', isBack);
     const app = document.getElementById('app');
-    const headerHtml = getCommonHeaderHtml('Clientes');
+    const cleanupBtnHtml = `
+        <button type="button" class="totales-diag-header-btn" onclick="openClientCleanupModal()" aria-label="Abrir Limpieza de cartera">
+            <span class="material-icons-round">cleaning_services</span>
+            <span>Limpieza</span>
+        </button>
+    `;
+    const headerHtml = getCommonHeaderHtml('Clientes', { extraAction: cleanupBtnHtml });
 
     const pendingOps = await dataManager.getPendingClientOps();
     const pendingCount = Array.isArray(pendingOps) ? pendingOps.length : 0;
@@ -278,9 +284,16 @@ function buildClientesListHtml(rawQuery = '') {
             const hasFixedNotes = Boolean(client.notes && String(client.notes).trim().length > 0);
             const codeAttr = escapeClientHtml(String(client.code || ''));
             const visitDateStr = client.lastVisitDate ? formatShortOrderDate(client.lastVisitDate) : '';
+            const cStatus = typeof window.normalizeClientStatus === 'function' ? window.normalizeClientStatus(client.status) : 'activo';
+            const isInactive = typeof window.isInactiveClient === 'function' && window.isInactiveClient(client);
+            const statusPillHtml = isInactive
+                ? (cStatus === 'jubilado'
+                    ? '<span class="pro-meta-pill pro-meta-status-retired"><span class="material-icons-round">elderly</span>Jubilado</span>'
+                    : '<span class="pro-meta-pill pro-meta-status-closed"><span class="material-icons-round">store_mall_directory</span>Cerrado</span>')
+                : '';
 
             listHtml += `
-                <div class="client-card pro-client-item" 
+                <div class="client-card pro-client-item ${isInactive ? 'is-inactive-client' : ''}" 
                      data-client-code="${codeAttr}"
                      data-search="${escapeClientHtml(searchKey)}"
                      onclick="openClientDetailModal(this.dataset.clientCode)">
@@ -291,6 +304,7 @@ function buildClientesListHtml(rawQuery = '') {
                             ${hasFixedNotes ? '<span class="material-icons-round pro-client-note-pin" title="Tiene nota fija">push_pin</span>' : ''}
                         </div>
                         <div class="pro-client-meta-row">
+                            ${statusPillHtml}
                             <span class="pro-meta-pill pro-meta-loc">
                                 <span class="material-icons-round">place</span>
                                 ${escapeClientHtml(client.location || 'Sin ubicación')}
@@ -652,7 +666,14 @@ async function openClientDetailModal(clientCode) {
         <!-- CABECERA COMPACTA -->
         <div class="cd-header">
             <div class="cd-header-left">
-                <div class="cd-client-code-top">${escapeClientHtml(client.code || '---')}</div>
+                <div class="cd-client-code-row">
+                    <div class="cd-client-code-top">${escapeClientHtml(client.code || '---')}</div>
+                    ${(typeof window.isInactiveClient === 'function' && window.isInactiveClient(client))
+                        ? (window.normalizeClientStatus(client.status) === 'jubilado'
+                            ? '<span class="cd-status-chip is-retired">Jubilado</span>'
+                            : '<span class="cd-status-chip is-closed">Cerrado</span>')
+                        : ''}
+                </div>
                 <h2 class="cd-client-name">${escapeClientHtml(client.name || 'Sin Nombre')}</h2>
                 <div class="cd-contact-person">${escapeClientHtml(client.contact || 'Sin persona de contacto')}</div>
                 <div class="cd-contact-sub">Persona de contacto</div>
@@ -1847,6 +1868,312 @@ window.cancelEditClientQuickNotes = cancelEditClientQuickNotes;
 window.saveQuickClientNotes = saveQuickClientNotes;
 window.copyClientField = copyClientField;
 window.openClientMapsRoute = openClientMapsRoute;
+
+// ════════════════════════════════════════════════════════
+// LIMPIEZA DE CARTERA (ACTIVO / CERRADO / JUBILADO)
+// ════════════════════════════════════════════════════════
+let _cleanupState = {
+    tab: 'no_order', // 'no_order' | 'all'
+    search: '',
+    refYear: new Date().getFullYear() - 1,
+    prevYear: new Date().getFullYear() - 2,
+    noOrderItems: [],
+    allItems: [],
+    dirty: false
+};
+
+function _cleanupGetOrderYear(o) {
+    const raw = o && (o.dateISO || o.date);
+    if (!raw) return null;
+    const s = String(raw).trim();
+    let m = s.match(/^(\d{4})-/);
+    if (m) return parseInt(m[1], 10);
+    m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (m) return parseInt(m[3], 10);
+    const dt = new Date(s);
+    return Number.isNaN(dt.getTime()) ? null : dt.getFullYear();
+}
+
+function _injectClientCleanupModal() {
+    if (document.getElementById('clientCleanupModal')) return;
+    const html = `
+        <div id="clientCleanupModal" class="modal-overlay" onclick="if(event.target && event.target.id === 'clientCleanupModal') closeClientCleanupModal()">
+            <div class="cleanup-modal-card" role="dialog" aria-modal="true" aria-labelledby="cleanupModalTitle">
+                <div class="cleanup-modal-header">
+                    <div class="cleanup-header-text">
+                        <h2 id="cleanupModalTitle" class="cleanup-modal-title">Limpieza de cartera</h2>
+                        <p id="cleanupModalSub" class="cleanup-modal-sub">Todos empiezan como Activo</p>
+                    </div>
+                    <button type="button" class="cleanup-close-btn" onclick="closeClientCleanupModal()" aria-label="Cerrar">
+                        <span class="material-icons-round">close</span>
+                    </button>
+                </div>
+
+                <div class="cleanup-tabs" role="tablist">
+                    <button type="button" id="cleanupTabNoOrder" role="tab" class="cleanup-tab-btn is-active" onclick="switchCleanupTab('no_order')">Sin pedido</button>
+                    <button type="button" id="cleanupTabAll" role="tab" class="cleanup-tab-btn" onclick="switchCleanupTab('all')">Todos</button>
+                </div>
+
+                <div id="cleanupSearchWrap" class="cleanup-search-wrap" style="display:none;">
+                    <span class="material-icons-round cleanup-search-icon">search</span>
+                    <input type="search" id="cleanupSearchInput" class="cleanup-search-input" placeholder="Buscar por nombre, código o población..." oninput="filterCleanupList(this.value)">
+                </div>
+
+                <div id="cleanupSummaryBar" class="cleanup-summary-bar"></div>
+
+                <div id="cleanupListBody" class="cleanup-list-body"></div>
+
+                <div class="cleanup-modal-footer">
+                    <span class="cleanup-footer-hint">Se guarda al instante en cada toque</span>
+                    <button type="button" class="cleanup-done-btn" onclick="closeClientCleanupModal()">Listo</button>
+                </div>
+            </div>
+        </div>
+    `;
+    document.body.insertAdjacentHTML('beforeend', html);
+}
+
+function _buildCleanupCardHtml(item) {
+    const code = String(item.code || '');
+    const codeJs = _jsClientArg(code);
+    const st = typeof window.normalizeClientStatus === 'function' ? window.normalizeClientStatus(item.status) : 'activo';
+    const amtTxt = item.prevAmount > 0 ? ` · ${Math.round(item.prevAmount).toLocaleString('de-DE')} € en ${_cleanupState.prevYear}` : '';
+    const locTxt = item.location || item.province || 'Sin población';
+    const badgeCls = st === 'cerrado' ? 'is-closed' : (st === 'jubilado' ? 'is-retired' : 'is-active');
+    const badgeLbl = st === 'cerrado' ? 'Cerrado' : (st === 'jubilado' ? 'Jubilado' : 'Activo');
+
+    return `
+        <div class="cleanup-client-card is-${st}" data-cleanup-code="${escapeClientHtml(code)}">
+            <div class="cleanup-card-top">
+                <div class="cleanup-card-info">
+                    <div class="cleanup-card-name">${escapeClientHtml(item.name || 'Sin nombre')}</div>
+                    <div class="cleanup-card-meta">${escapeClientHtml(code || '---')} · ${escapeClientHtml(locTxt)}${escapeClientHtml(amtTxt)}</div>
+                </div>
+                <span class="cleanup-state-badge ${badgeCls}">${badgeLbl}</span>
+            </div>
+            <div class="cleanup-state-btns" role="group" aria-label="Estado de ${escapeClientHtml(item.name || '')}">
+                <button type="button" class="cleanup-st-btn ${st === 'activo' ? 'is-sel-activo' : ''}" onclick="setCleanupClientStatus(${codeJs}, 'activo')">Activo</button>
+                <button type="button" class="cleanup-st-btn ${st === 'cerrado' ? 'is-sel-cerrado' : ''}" onclick="setCleanupClientStatus(${codeJs}, 'cerrado')">Cerrado</button>
+                <button type="button" class="cleanup-st-btn ${st === 'jubilado' ? 'is-sel-jubilado' : ''}" onclick="setCleanupClientStatus(${codeJs}, 'jubilado')">Jubilado</button>
+            </div>
+        </div>
+    `;
+}
+
+function _renderCleanupContent() {
+    const tabNoOrder = document.getElementById('cleanupTabNoOrder');
+    const tabAll = document.getElementById('cleanupTabAll');
+    const searchWrap = document.getElementById('cleanupSearchWrap');
+    const summaryBar = document.getElementById('cleanupSummaryBar');
+    const listBody = document.getElementById('cleanupListBody');
+    const subEl = document.getElementById('cleanupModalSub');
+    if (!listBody) return;
+
+    const isNoOrder = _cleanupState.tab === 'no_order';
+    if (tabNoOrder) {
+        tabNoOrder.classList.toggle('is-active', isNoOrder);
+        tabNoOrder.textContent = `Sin pedido (${_cleanupState.noOrderItems.length})`;
+    }
+    if (tabAll) {
+        tabAll.classList.toggle('is-active', !isNoOrder);
+        tabAll.textContent = `Todos (${_cleanupState.allItems.length})`;
+    }
+    if (searchWrap) searchWrap.style.display = isNoOrder ? 'none' : 'flex';
+    if (subEl) {
+        subEl.textContent = isNoOrder
+            ? `Con pedido en ${_cleanupState.prevYear} y sin pedido en ${_cleanupState.refYear}`
+            : `Marca también cierres ocurridos a mitad de año`;
+    }
+
+    const activeList = isNoOrder ? _cleanupState.noOrderItems : _cleanupState.allItems;
+    const closedCount = _cleanupState.allItems.filter(i => i.status === 'cerrado').length;
+    const retiredCount = _cleanupState.allItems.filter(i => i.status === 'jubilado').length;
+    if (summaryBar) {
+        summaryBar.innerHTML = `
+            <span>Marcados ahora:</span>
+            <strong class="is-closed-txt">${closedCount} cerrados</strong>
+            <span>·</span>
+            <strong class="is-retired-txt">${retiredCount} jubilados</strong>
+        `;
+    }
+
+    const q = _cleanupState.search.trim().toLowerCase();
+    const filtered = (!isNoOrder && q)
+        ? activeList.filter(it => it.searchKey.includes(q))
+        : activeList;
+
+    if (filtered.length === 0) {
+        listBody.innerHTML = `<div class="cleanup-empty">${isNoOrder ? `Todos los clientes de ${_cleanupState.prevYear} repitieron en ${_cleanupState.refYear}.` : 'No hay clientes que coincidan con tu búsqueda.'}</div>`;
+        return;
+    }
+
+    const visible = (!isNoOrder && !q) ? filtered.slice(0, 80) : filtered;
+    let html = visible.map(_buildCleanupCardHtml).join('');
+    if (!isNoOrder && !q && filtered.length > 80) {
+        html += `<div class="cleanup-empty" style="padding:10px 8px;font-size:12px;">Mostrando los primeros 80 de ${filtered.length}. Usa el buscador para encontrar cualquier tienda al instante.</div>`;
+    }
+    listBody.innerHTML = html;
+}
+
+async function openClientCleanupModal() {
+    _injectClientCleanupModal();
+    const modal = document.getElementById('clientCleanupModal');
+    const listBody = document.getElementById('cleanupListBody');
+    if (modal) {
+        modal.classList.add('open');
+        if (typeof window.syncModalBodyScroll === 'function') window.syncModalBodyScroll();
+    }
+    if (listBody) {
+        listBody.innerHTML = '<div class="cleanup-empty">Cargando clientes...</div>';
+    }
+
+    try {
+        const [clients, orders] = await Promise.all([
+            dataManager.getClients(),
+            dataManager.getOrders()
+        ]);
+        const lookup = dataManager.buildClientLookup(clients || []);
+
+        const now = new Date();
+        // Usar siempre el último año cerrado (en enero 2027 -> 2026 vs 2025)
+        const refYear = now.getFullYear() - 1;
+        const prevYear = refYear - 1;
+
+        const prevByCode = new Map();
+        const refSet = new Set();
+
+        (orders || []).forEach(o => {
+            const amt = parseFloat(o && o.amount !== undefined ? o.amount : o && o['Importe']) || 0;
+            if (amt <= 0) return;
+            const yr = _cleanupGetOrderYear(o);
+            if (yr !== refYear && yr !== prevYear) return;
+            const c = dataManager.resolveClientForOrder(o, lookup);
+            if (!c || !c.code) return;
+            const code = String(c.code).trim();
+            if (yr === refYear) refSet.add(code);
+            if (yr === prevYear) prevByCode.set(code, (prevByCode.get(code) || 0) + amt);
+        });
+
+        const allItems = [];
+        const noOrderItems = [];
+
+        (clients || []).forEach(c => {
+            if (!c || !c.code) return;
+            if (typeof window.isPlaceholderClient === 'function' && window.isPlaceholderClient(c)) return;
+            const code = String(c.code).trim();
+            const status = typeof window.normalizeClientStatus === 'function' ? window.normalizeClientStatus(c.status) : 'activo';
+            const prevAmount = prevByCode.get(code) || 0;
+            const name = c.name || 'Sin nombre';
+            const location = c.location || '';
+            const province = c.province || '';
+            const item = {
+                code,
+                name,
+                location,
+                province,
+                status,
+                prevAmount,
+                searchKey: `${code} ${name} ${location} ${province}`.toLowerCase()
+            };
+            allItems.push(item);
+            if (prevAmount > 0 && !refSet.has(code)) {
+                noOrderItems.push(item);
+            }
+        });
+
+        noOrderItems.sort((a, b) => b.prevAmount - a.prevAmount);
+        allItems.sort((a, b) => String(a.name).localeCompare(String(b.name), 'es'));
+
+        _cleanupState = {
+            tab: 'no_order',
+            search: '',
+            refYear,
+            prevYear,
+            noOrderItems,
+            allItems,
+            dirty: false
+        };
+        const searchEl = document.getElementById('cleanupSearchInput');
+        if (searchEl) searchEl.value = '';
+        _renderCleanupContent();
+    } catch (e) {
+        console.error('Error abriendo Limpieza de cartera:', e);
+        if (listBody) listBody.innerHTML = '<div class="cleanup-empty">No se pudieron cargar los clientes.</div>';
+    }
+}
+
+function closeClientCleanupModal() {
+    const modal = document.getElementById('clientCleanupModal');
+    if (modal) modal.classList.remove('open');
+    if (typeof window.syncModalBodyScroll === 'function') window.syncModalBodyScroll();
+    if (_cleanupState.dirty && window.currentView === 'clientes') {
+        _cleanupState.dirty = false;
+        renderClientes(true);
+    }
+}
+
+function switchCleanupTab(tab) {
+    _cleanupState.tab = tab === 'all' ? 'all' : 'no_order';
+    _renderCleanupContent();
+}
+
+function filterCleanupList(query) {
+    _cleanupState.search = String(query || '');
+    _renderCleanupContent();
+}
+
+async function setCleanupClientStatus(clientCode, status) {
+    const code = String(clientCode || '').trim();
+    if (!code || typeof dataManager.saveClientStatus !== 'function') return;
+    const norm = typeof window.normalizeClientStatus === 'function' ? window.normalizeClientStatus(status) : 'activo';
+
+    const res = await dataManager.saveClientStatus(code, norm);
+    if (!res || !res.success) {
+        alert('No se pudo guardar el estado del cliente: ' + ((res && res.message) || 'error desconocido'));
+        return;
+    }
+
+    _cleanupState.dirty = true;
+    const syncArr = (arr) => {
+        const it = arr.find(x => String(x.code) === code);
+        if (it) it.status = norm;
+    };
+    syncArr(_cleanupState.noOrderItems);
+    syncArr(_cleanupState.allItems);
+
+    const cachedItem = _allClientesCache.find(it => String(it.client?.code || '') === code);
+    if (cachedItem && cachedItem.client) {
+        cachedItem.client.status = norm;
+        cachedItem.client.closed = norm !== 'activo';
+    }
+
+    // Actualizar solo la tarjeta pulsada y el resumen para mantener el scroll exacto
+    const cards = document.querySelectorAll('.cleanup-client-card');
+    const updatedItem = _cleanupState.allItems.find(x => String(x.code) === code);
+    if (updatedItem) {
+        cards.forEach(card => {
+            if (card.dataset.cleanupCode !== code) return;
+            card.outerHTML = _buildCleanupCardHtml(updatedItem);
+        });
+    }
+    const summaryBar = document.getElementById('cleanupSummaryBar');
+    if (summaryBar) {
+        const closedCount = _cleanupState.allItems.filter(i => i.status === 'cerrado').length;
+        const retiredCount = _cleanupState.allItems.filter(i => i.status === 'jubilado').length;
+        summaryBar.innerHTML = `
+            <span>Marcados ahora:</span>
+            <strong class="is-closed-txt">${closedCount} cerrados</strong>
+            <span>·</span>
+            <strong class="is-retired-txt">${retiredCount} jubilados</strong>
+        `;
+    }
+}
+
+window.openClientCleanupModal = openClientCleanupModal;
+window.closeClientCleanupModal = closeClientCleanupModal;
+window.switchCleanupTab = switchCleanupTab;
+window.filterCleanupList = filterCleanupList;
+window.setCleanupClientStatus = setCleanupClientStatus;
 
 
 

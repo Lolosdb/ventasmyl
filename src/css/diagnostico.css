@@ -1014,3 +1014,52 @@ body.dark-mode .diag-zone-badge.is-flat { background: #334155; color: #cbd5e1; }
 body.dark-mode .diag-clients-total-pill.is-up   { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
 body.dark-mode .diag-clients-total-pill.is-down { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
 body.dark-mode .diag-clients-total-pill.is-warn { background: rgba(245, 158, 11, 0.22); color: #fde68a; }
+
+.diag-cleanup-note-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    border-radius: 12px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    font-size: 12px;
+    font-weight: 700;
+    color: #475569;
+}
+
+.diag-cleanup-mini-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 10px;
+    min-height: 32px;
+    border-radius: 999px;
+    border: 1px solid #bae6fd;
+    background: #f0f9ff;
+    color: #0369a1;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.diag-cleanup-mini-btn .material-icons-round {
+    font-size: 15px;
+}
+
+body.dark-mode .diag-cleanup-note-row {
+    background: #0f172a;
+    border-color: #334155;
+    color: #cbd5e1;
+}
+
+body.dark-mode .diag-cleanup-mini-btn {
+    background: rgba(14, 165, 233, 0.18);
+    border-color: rgba(56, 189, 248, 0.4);
+    color: #7dd3fc;
+}

@@ -940,6 +940,7 @@ async function renderAlertas(isBack = false) {
 
             const c = dataManager.resolveClientForOrder(o, lookup);
             if (typeof window.isPlaceholderClient === 'function' && window.isPlaceholderClient(c || o.shop)) return;
+            if (typeof window.isInactiveClient === 'function' && window.isInactiveClient(c)) return;
             const key = c ? `code_${c.code}` : `shop_${normalizeTextKey(o.shop)}`;
             const orderTime = orderDate.getTime();
             if (!lastPurchase[key] || orderTime >= lastPurchase[key].orderTime) {

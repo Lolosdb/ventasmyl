@@ -4,7 +4,7 @@
  * Motor 100% local sobre IndexedDB (pedidos + clientes + objetivos).
  * Compara el periodo 01/01 -> fecha de corte frente al mismo tramo exacto
  * de todos los años históricos disponibles, detecta el porqué de cada zona
- * (clientes, pedidos, ticket medio), proyecta el cierre anual por estacionalidad
+ * (clientes, pedidos, importe medio), proyecta el cierre anual por estacionalidad
  * y destaca clientes a recuperar, subidas, caídas y nuevos.
  */
 
@@ -134,8 +134,9 @@ function _diagTrendClass(pct) {
     return 'is-flat';
 }
 
-function _diagIsClosedOrder(order, nameStr) {
+function _diagIsClosedOrder(order, nameStr, clientObj = null) {
     if (order && order.isClosedClient) return true;
+    if (typeof window.isInactiveClient === 'function' && window.isInactiveClient(clientObj)) return true;
     const n = String(nameStr || '').trim().toUpperCase();
     if (n.startsWith('ZZ ') || n.startsWith('ZZ')) return true;
     if (typeof window.isPlaceholderClient === 'function' && window.isPlaceholderClient(nameStr)) return true;
@@ -193,7 +194,7 @@ async function _computeDiagnosticoReport(cutoffISO) {
         const code = c ? String(c.code).trim() : (o.clientCode ? String(o.clientCode).trim() : null);
         const cKey = code ? `code_${code}` : `shop_${_diagNorm(rawShop)}`;
         const prov = _diagResolveProvince(c, o);
-        const isClosed = _diagIsClosedOrder(o, rawShop);
+        const isClosed = _diagIsClosedOrder(o, rawShop, c);
 
         // Registrar primera compra conocida (para detectar clientes nuevos)
         const prevFirst = firstYearByClient.get(cKey);
@@ -215,7 +216,7 @@ async function _computeDiagnosticoReport(cutoffISO) {
             const z = yd.zonesYTD.get(prov) || yd.zonesYTD.get('OTRAS');
             z.amount += amt;
             z.orders += 1;
-            z.clients.add(cKey);
+            if (!isClosed) z.clients.add(cKey);
 
             if (!yd.clientsYTD.has(cKey)) {
                 yd.clientsYTD.set(cKey, {
@@ -268,8 +269,8 @@ async function _computeDiagnosticoReport(cutoffISO) {
     const diffYTD = cur.totalYTD - prevYTD;
     const pctYTD = _diagPct(cur.totalYTD, prevYTD);
 
-    const curClientsCount = cur.clientsYTD.size;
-    const prevClientsCount = prev ? prev.clientsYTD.size : 0;
+    const curClientsCount = Array.from(cur.clientsYTD.values()).filter(cRec => !cRec.isClosed).length;
+    const prevClientsCount = prev ? Array.from(prev.clientsYTD.values()).filter(cRec => !cRec.isClosed).length : 0;
     const curOrdersCount = cur.ordersYTD;
     const prevOrdersCount = prev ? prev.ordersYTD : 0;
     const curTicket = curOrdersCount > 0 ? cur.totalYTD / curOrdersCount : 0;
@@ -317,7 +318,7 @@ async function _computeDiagnosticoReport(cutoffISO) {
             const drivers = [];
             if (cCli > pCli) drivers.push(`más clientes (+${cCli - pCli})`);
             if (cOrd > pOrd) drivers.push(`más pedidos (+${cOrd - pOrd})`);
-            if (cTkt > pTkt * 1.04) drivers.push(`ticket más alto (${_diagFmtPct(_diagPct(cTkt, pTkt))})`);
+            if (cTkt > pTkt * 1.04) drivers.push(`importe medio más alto (${_diagFmtPct(_diagPct(cTkt, pTkt))})`);
             reason = drivers.length > 0
                 ? `Crece gracias a ${drivers.join(' y ')}.`
                 : 'Ritmo muy estable y sólido respecto al año pasado.';
@@ -325,10 +326,10 @@ async function _computeDiagnosticoReport(cutoffISO) {
             const drags = [];
             if (cCli < pCli) drags.push(`menos clientes (${cCli - pCli})`);
             if (cOrd < pOrd) drags.push(`menos pedidos (${cOrd - pOrd})`);
-            if (cTkt < pTkt * 0.96) drags.push(`ticket más bajo (${_diagFmtPct(_diagPct(cTkt, pTkt))})`);
+            if (cTkt < pTkt * 0.96) drags.push(`importe medio más bajo (${_diagFmtPct(_diagPct(cTkt, pTkt))})`);
             reason = drags.length > 0
                 ? `Frena por ${drags.join(' y ')}.`
-                : 'Ligero descenso repartido entre pedidos y ticket.';
+                : 'Ligero descenso repartido entre pedidos e importe medio.';
         }
 
         return {
@@ -354,10 +355,19 @@ async function _computeDiagnosticoReport(cutoffISO) {
     const toRecover = [];
     const topGains = [];
     const topDrops = [];
+    let excludedClosedCount = 0;
+    let excludedClosedAmount = 0;
 
     if (prev) {
         prev.clientsYTD.forEach(pRec => {
-            if (pRec.isClosed) return;
+            if (pRec.isClosed) {
+                const isErr = typeof window.isPlaceholderClient === 'function' && window.isPlaceholderClient(pRec.name);
+                if (!isErr && !cur.clientsYTD.has(pRec.key)) {
+                    excludedClosedCount++;
+                    excludedClosedAmount += pRec.amount;
+                }
+                return;
+            }
             const cRec = cur.clientsYTD.get(pRec.key);
             if (!cRec) {
                 toRecover.push({
@@ -462,9 +472,9 @@ async function _computeDiagnosticoReport(cutoffISO) {
     const tktPct = _diagPct(curTicket, prevTicket);
     if (prevTicket > 0 && tktPct !== null) {
         if (tktPct >= 3) {
-            wins.push(`Tu ticket medio sube a <strong>${_diagEuro(curTicket)}</strong> (${_diagFmtPct(tktPct)} vs ${prevYear}).`);
+            wins.push(`Tu importe medio por pedido sube a <strong>${_diagEuro(curTicket)}</strong> (${_diagFmtPct(tktPct)} vs ${prevYear}).`);
         } else if (tktPct <= -3) {
-            actions.push(`El ticket medio baja a <strong>${_diagEuro(curTicket)}</strong> (${_diagFmtPct(tktPct)} vs ${prevYear}).`);
+            actions.push(`El importe medio por pedido baja a <strong>${_diagEuro(curTicket)}</strong> (${_diagFmtPct(tktPct)} vs ${prevYear}).`);
         }
     }
 
@@ -552,6 +562,8 @@ async function _computeDiagnosticoReport(cutoffISO) {
         historyBars,
         monthlyBars,
         toRecover,
+        excludedClosedCount,
+        excludedClosedAmount,
         topGains,
         topDrops,
         wins,
@@ -571,19 +583,22 @@ function setDiagCutoffDate(iso) {
 
 function setDiagQuickPreset(preset) {
     const today = _diagParseLocalYMD(_diagTodayISO());
-    const curCut = _diagParseLocalYMD(_diagCutoffISO || _diagTodayISO()) || today;
-    const yr = curCut.y;
+    const todayMD = _diagMonthDayKey(today.m, today.d);
+    const pickYear = (m, d) => {
+        const md = _diagMonthDayKey(m, d);
+        return md > todayMD ? today.y - 1 : today.y;
+    };
     if (preset === 'today') {
         _diagCutoffISO = _diagTodayISO();
     } else if (preset === 'prev_month_end') {
         const d = new Date(today.y, today.m - 1, 0);
         _diagCutoffISO = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     } else if (preset === 'apr15') {
-        _diagCutoffISO = `${yr}-04-15`;
+        _diagCutoffISO = `${pickYear(4, 15)}-04-15`;
     } else if (preset === 'jun30') {
-        _diagCutoffISO = `${yr}-06-30`;
+        _diagCutoffISO = `${pickYear(6, 30)}-06-30`;
     } else if (preset === 'sep30') {
-        _diagCutoffISO = `${yr}-09-30`;
+        _diagCutoffISO = `${pickYear(9, 30)}-09-30`;
     }
     renderDiagnostico(true);
 }
@@ -710,20 +725,31 @@ function toggleDiagMonthTable() {
 async function shareDiagnosticoReport() {
     const r = _diagLastReport;
     if (!r) return;
+    const stripTags = (s) => String(s || '').replace(/<[^>]+>/g, '');
     const lines = [
         `📊 CÓMO VOY ${r.targetYear}`,
         `Periodo: 01/01/${r.targetYear} → ${r.cutoffFullStr}`,
         `Estado: ${r.statusLabel}`,
         '',
-        `• Ventas YTD: ${_diagEuro(r.curYTD)}` + (r.hasPrev ? ` (${_diagSignedEuro(r.diffYTD)} / ${_diagFmtPct(r.pctYTD)} vs ${r.prevYear})` : ''),
+        `• Ventas acumuladas: ${_diagEuro(r.curYTD)}` + (r.hasPrev ? ` (${_diagSignedEuro(r.diffYTD)} / ${_diagFmtPct(r.pctYTD)} vs ${r.prevYear})` : ''),
         `• Proyección cierre: ${_diagEuro(r.projectedAnnual)}` + (r.activeGoal > 0 ? ` (Meta ${r.activeGoalLabel}: ${_diagEuro(r.activeGoal)})` : ''),
-        `• Clientes activos: ${r.curClientsCount} | Nuevos: ${r.newClientsList.length} | Pedidos: ${r.curOrdersCount} | Ticket medio: ${_diagEuro(r.curTicket)}`,
+        `• Clientes con compra: ${r.curClientsCount} | Nuevos: ${r.newClientsList.length} | Pedidos: ${r.curOrdersCount} | Importe medio: ${_diagEuro(r.curTicket)}`,
         '',
         'POR ZONAS:'
     ];
     r.zonesReport.forEach(z => {
         lines.push(`• ${z.label}: ${_diagEuro(z.amount)}` + (z.prevAmount > 0 ? ` (${_diagFmtPct(z.pct)}, ${_diagSignedEuro(z.diff)})` : ''));
     });
+    if (r.wins && r.wins.length > 0) {
+        lines.push('');
+        lines.push('QUÉ VA MUY BIEN:');
+        r.wins.slice(0, 3).forEach(w => lines.push(`• ${stripTags(w)}`));
+    }
+    if (r.actions && r.actions.length > 0) {
+        lines.push('');
+        lines.push('DÓNDE MEJORAR:');
+        r.actions.slice(0, 3).forEach(a => lines.push(`• ${stripTags(a)}`));
+    }
     if (r.toRecover.length > 0) {
         lines.push('');
         lines.push(`CLIENTES POR RECUPERAR (Top 5 de ${r.toRecover.length}):`);
@@ -771,7 +797,19 @@ function _buildDiagClientsListHtml(r, tab) {
         return `<div class="diag-empty-box">${emptyText}</div>`;
     }
 
-    return list.map(c => {
+    const cleanupNoteHtml = tab === 'recuperar' ? `
+        <div class="diag-cleanup-note-row">
+            <span>${r.excludedClosedCount > 0
+                ? `${r.excludedClosedCount} ${r.excludedClosedCount === 1 ? 'baja excluida' : 'bajas excluidas'} (${_diagEuro(r.excludedClosedAmount)})`
+                : '¿Alguno cerró o se jubiló?'}</span>
+            <button type="button" class="diag-cleanup-mini-btn" onclick="if(typeof window.openClientCleanupModal==='function') window.openClientCleanupModal();">
+                <span class="material-icons-round">cleaning_services</span>
+                <span>Limpieza</span>
+            </button>
+        </div>
+    ` : '';
+
+    return cleanupNoteHtml + list.map(c => {
         const clickable = Boolean(c.code);
         const tag = clickable ? 'button type="button"' : 'div';
         const closeTag = clickable ? 'button' : 'div';
@@ -867,7 +905,7 @@ async function renderDiagnostico(isBack = false) {
                 </div>
                 <div class="diag-presets-row">
                     <button type="button" class="diag-preset-btn" onclick="setDiagQuickPreset('today')">Hoy</button>
-                    <button type="button" class="diag-preset-btn" onclick="setDiagQuickPreset('prev_month_end')">Mes ant.</button>
+                    <button type="button" class="diag-preset-btn" onclick="setDiagQuickPreset('prev_month_end')">${_diagParseLocalYMD(_diagTodayISO()).m === 1 ? `Cierre ${_diagParseLocalYMD(_diagTodayISO()).y - 1}` : 'Mes ant.'}</button>
                     <button type="button" class="diag-preset-btn" onclick="setDiagQuickPreset('apr15')">15 Abr</button>
                     <button type="button" class="diag-preset-btn" onclick="setDiagQuickPreset('jun30')">30 Jun</button>
                     <button type="button" class="diag-preset-btn" onclick="setDiagQuickPreset('sep30')">30 Sep</button>
@@ -899,11 +937,11 @@ async function renderDiagnostico(isBack = false) {
                         <span class="diag-hk-val">${_diagEuro(r.projectedAnnual)}</span>
                     </div>
                     <div class="diag-hero-kpi">
-                        <span class="diag-hk-lbl">${r.activeGoal > 0 ? `Meta ${r.activeGoalLabel}` : 'Media hist. YTD'}</span>
+                        <span class="diag-hk-lbl">${r.activeGoal > 0 ? `Meta ${r.activeGoalLabel}` : 'Media histórica'}</span>
                         <span class="diag-hk-val">${r.activeGoal > 0 ? _diagEuro(r.activeGoal) : _diagEuro(r.avgHistYTD)}</span>
                     </div>
                     <div class="diag-hero-kpi">
-                        <span class="diag-hk-lbl">Pedidos YTD</span>
+                        <span class="diag-hk-lbl">Pedidos</span>
                         <span class="diag-hk-val">${r.curOrdersCount.toLocaleString('de-DE')}</span>
                     </div>
                 </div>
@@ -986,7 +1024,7 @@ async function renderDiagnostico(isBack = false) {
                             <div class="diag-zone-minis">
                                 <div><span>Clientes</span><strong>${z.clients}</strong> ${deltaHtml(z.clients, z.prevClients)}</div>
                                 <div><span>Pedidos</span><strong>${z.orders}</strong> ${deltaHtml(z.orders, z.prevOrders)}</div>
-                                <div><span>Ticket</span><strong>${_diagEuro(z.ticket)}</strong> ${deltaHtml(z.ticket, z.prevTicket, true)}</div>
+                                <div><span>Importe</span><strong>${_diagEuro(z.ticket)}</strong> ${deltaHtml(z.ticket, z.prevTicket, true)}</div>
                             </div>
                             <p class="diag-zone-reason">${z.reason}</p>
                         </article>
@@ -1055,7 +1093,7 @@ async function renderDiagnostico(isBack = false) {
                         <span class="diag-ht-sub">vs ${r.prevOrdersCount} ${deltaHtml(r.curOrdersCount, r.prevOrdersCount)}</span>
                     </div>
                     <div class="diag-health-tile">
-                        <span class="diag-ht-lbl">Ticket medio</span>
+                        <span class="diag-ht-lbl">Importe medio</span>
                         <span class="diag-ht-val">${_diagEuro(r.curTicket)}</span>
                         <span class="diag-ht-sub">vs ${_diagEuro(r.prevTicket)} ${deltaHtml(r.curTicket, r.prevTicket, true)}</span>
                     </div>
