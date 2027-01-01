@@ -761,6 +761,8 @@ class DataManager {
             phone2: c.phone2 || '',
             schedule: c.schedule || '',
             notes: c.notes || '',
+            status: normalizeClientStatus(c.status),
+            closed: isInactiveClient(c),
             lastVisitDate: c.lastVisitDate || '',
             lastVisitNote: c.lastVisitNote || '',
             visitHistory: Array.isArray(c.visitHistory) ? c.visitHistory : [],
@@ -911,6 +913,8 @@ class DataManager {
                             phone2: String(getValue(row, 'TELEFONO 2', 'TELÉFONO 2', 'MOVIL 2') || '').replace(/^['´]+/, '').trim(),
                             schedule: getValue(row, 'HORARIO', 'HORARIOS', 'SCHEDULE'),
                             notes: getValue(row, 'NOTAS', 'OBSERVACIONES', 'NOTAS CLIENTE') || '',
+                            status: normalizeClientStatus(getValue(row, 'ESTADO', 'SITUACION', 'SITUACIÓN')),
+                            _hasExplicitStatus: Boolean(String(getValue(row, 'ESTADO', 'SITUACION', 'SITUACIÓN') || '').trim()),
                             lastVisitDate: getValue(row, 'ULTIMA VISITA', 'ÚLTIMA VISITA', 'FECHA VISITA') || '',
                             lastVisitNote: getValue(row, 'NOTA VISITA', 'COMENTARIO VISITA') || '',
                             lat: getValue(row, 'LATITUD', 'LAT', 'LATITUDE'),
@@ -942,14 +946,21 @@ class DataManager {
                             if (c && c.code) mergedMap.set(String(c.code).trim(), c);
                         });
 
-                        // 2. Aplicamos los clientes entrantes del Excel (conservando notas, visitas y _extraCols locales si el Excel las trae en blanco)
+                        // 2. Aplicamos los clientes entrantes del Excel (conservando notas, visitas, estado y _extraCols locales si el Excel las trae en blanco)
                         clients.forEach(incoming => {
                             const code = String(incoming.code).trim();
+                            const hasExplicitStatus = Boolean(incoming._hasExplicitStatus);
+                            delete incoming._hasExplicitStatus;
                             const prev = mergedMap.get(code);
                             if (prev) {
+                                const keptStatus = hasExplicitStatus
+                                    ? normalizeClientStatus(incoming.status)
+                                    : normalizeClientStatus(prev.status || (prev.closed ? 'cerrado' : 'activo'));
                                 mergedMap.set(code, {
                                     ...prev,
                                     ...incoming,
+                                    status: keptStatus,
+                                    closed: keptStatus !== 'activo',
                                     notes: incoming.notes || prev.notes || '',
                                     lastVisitDate: incoming.lastVisitDate || prev.lastVisitDate || '',
                                     lastVisitNote: incoming.lastVisitNote || prev.lastVisitNote || '',
@@ -957,7 +968,12 @@ class DataManager {
                                     _extraCols: incoming._extraCols || prev._extraCols
                                 });
                             } else {
-                                mergedMap.set(code, incoming);
+                                const st = normalizeClientStatus(incoming.status);
+                                mergedMap.set(code, {
+                                    ...incoming,
+                                    status: st,
+                                    closed: st !== 'activo'
+                                });
                             }
                         });
 
@@ -1202,12 +1218,12 @@ class DataManager {
                 "CODIGO", "TIENDA", "NIF", "MAIL", "DIRECCION", "CONTACTO",
                 "POBLACION", "PROVINCIA", "CP", "TELEFONO", "HORARIO",
                 "NOTAS", "ULTIMA VISITA", "NOTA VISITA", "", "", "", "", "", "", "",
-                "LATITUD", "LONGITUD", "TELEFONO 2"
+                "LATITUD", "LONGITUD", "TELEFONO 2", "ESTADO"
             ];
 
             const rows = [header];
             clients.forEach(c => {
-                const r = new Array(24).fill("");
+                const r = new Array(25).fill("");
                 r[0] = c.code || "";
                 r[1] = c.name || "";
                 r[2] = c.nif || "";
@@ -1233,6 +1249,8 @@ class DataManager {
                 r[21] = c.lat !== undefined && c.lat !== null ? c.lat : "";
                 r[22] = c.lng !== undefined && c.lng !== null ? c.lng : "";
                 r[23] = c.phone2 || "";
+                const st = normalizeClientStatus(c.status || (c.closed ? 'cerrado' : 'activo'));
+                r[24] = st === 'jubilado' ? 'Jubilado' : (st === 'cerrado' ? 'Cerrado' : 'Activo');
                 rows.push(r);
             });
 
@@ -1398,6 +1416,8 @@ class DataManager {
             phone2: updatedData.phone2 || "",
             schedule: updatedData.schedule || "",
             notes: updatedData.notes !== undefined ? updatedData.notes : (existingClient.notes || ""),
+            status: normalizeClientStatus(updatedData.status !== undefined ? updatedData.status : (existingClient.status || (existingClient.closed ? 'cerrado' : 'activo'))),
+            closed: normalizeClientStatus(updatedData.status !== undefined ? updatedData.status : (existingClient.status || (existingClient.closed ? 'cerrado' : 'activo'))) !== 'activo',
             lastVisitDate: updatedData.lastVisitDate !== undefined ? updatedData.lastVisitDate : (existingClient.lastVisitDate || ""),
             lastVisitNote: updatedData.lastVisitNote !== undefined ? updatedData.lastVisitNote : (existingClient.lastVisitNote || ""),
             visitHistory: Array.isArray(updatedData.visitHistory) ? updatedData.visitHistory : (existingClient.visitHistory || []),

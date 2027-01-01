@@ -710,7 +710,7 @@ const MANUAL_SECTIONS = [
         items: [
             { label: 'Copia en la Nube (Google Drive)', text: 'Auto-Backup de lunes a viernes desde las 20:30 h (una copia al día, sin distinguir festivos), subida manual con Guardar Ahora y botón Ver Historial para restaurar o eliminar copias anteriores.' },
             { label: 'Copia en Excel (.XLSX)', text: 'Descarga copia local en Excel, importa un archivo Excel o pulsa Subir copia Excel a Google Drive. Incluye también Posibles Clientes e historial de visitas.' },
-            { label: 'Clientes (Excel y Drive)', text: 'Usa Bajar Drive, Subir Drive o Importar Excel de Clientes. Muestra un indicador si tienes cambios de clientes pendientes de subir.' },
+            { label: 'Clientes (Excel y Drive)', text: 'Usa Bajar Drive, Subir Drive o Importar Excel de Clientes (incluye la columna ESTADO para guardar Activo, Cerrado o Jubilado en la nube). Muestra un indicador si tienes cambios de clientes pendientes de subir.' },
             { label: 'Histórico 2022–2025 (JSON)', text: 'Permite añadir pedidos históricos desde un archivo JSON limpio sin borrar ni sobrescribir tus pedidos actuales (muestra resumen por año y evita duplicados). Incluye el botón Quitar histórico importado para revertir solo ese bloque si lo necesitas.' },
             { label: 'WhatsApp y Correo', text: 'Elige tu app preferida (WhatsApp Business, Personal o Preguntar; Predeterminada, Gmail, Outlook o Preguntar) y guarda tu correo de trabajo opcional.' },
             { label: 'Servidor Google Drive y Token', text: 'Configura la URL de Apps Script, añade una Clave secreta (Token opcional) si usas API_SECRET en tu script y comprueba el acceso con Probar enlace.' },
