@@ -239,9 +239,9 @@ async function renderPedidos(isBack = false) {
     const app = document.getElementById('app');
     const headerHtml = getCommonHeaderHtml('Pedidos', {
         extraAction: `
-            <button class="btn-header-pill btn-pedidos-report-pill" onclick="openExportPedidosModal()" title="Informe Pedidos">
+            <button type="button" class="totales-diag-header-btn" onclick="openExportPedidosModal()" title="Informe Pedidos" aria-label="Abrir Informe de Pedidos">
                 <span class="material-icons-round">description</span>
-                <span class="btn-pedidos-report-label">Informe</span>
+                <span>Informe</span>
             </button>
         `
     });
