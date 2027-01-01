@@ -658,6 +658,12 @@ window.resetDashDate = function() {
     renderDash();
 };
 
+window.getActiveSelectedYear = function() {
+    return (currentDashDate && !Number.isNaN(currentDashDate.getTime()))
+        ? currentDashDate.getFullYear()
+        : new Date().getFullYear();
+};
+
 function openGoalsModal() {
     const selectedYear = currentDashDate.getFullYear();
     if (typeof window.renderObjetivos === 'function') {

@@ -231,13 +231,24 @@ function _buildPedidosListContentHtml(ordersList, limit = null) {
     return html;
 }
 
+function _getActivePedidosYear() {
+    if (typeof window.getActiveSelectedYear === 'function') {
+        const y = parseInt(window.getActiveSelectedYear(), 10);
+        if (Number.isInteger(y) && y >= 2000 && y <= 2100) return y;
+    }
+    return new Date().getFullYear();
+}
+
 async function renderPedidos(isBack = false) {
     if (!isBack) {
         window.currentPedidosStatusFilter = 'all';
     }
     if (typeof updateHistoryState === 'function') updateHistoryState('pedidos', isBack);
     const app = document.getElementById('app');
-    const headerHtml = getCommonHeaderHtml('Pedidos', {
+    const activeYear = _getActivePedidosYear();
+    const realCurrentYear = new Date().getFullYear();
+    const headerTitle = activeYear !== realCurrentYear ? `Pedidos · ${activeYear}` : 'Pedidos';
+    const headerHtml = getCommonHeaderHtml(headerTitle, {
         extraAction: `
             <button type="button" class="totales-diag-header-btn" onclick="openExportPedidosModal()" title="Informe Pedidos" aria-label="Abrir Informe de Pedidos">
                 <span class="material-icons-round">description</span>
@@ -246,11 +257,10 @@ async function renderPedidos(isBack = false) {
         `
     });
 
-    const currentYear = new Date().getFullYear();
     const orders = await dataManager.getOrders();
-    // Mostrar solo los pedidos del año actual (ordenados por Nº descendente)
+    // Mostrar solo los pedidos del año seleccionado en Dash (por defecto el año actual), ordenados por Nº descendente
     const sortedOrders = orders
-        .filter(o => _getOrderYearForSort(o) === currentYear)
+        .filter(o => _getOrderYearForSort(o) === activeYear)
         .sort((a, b) => (parseInt(b.displayId, 10) || 0) - (parseInt(a.displayId, 10) || 0));
 
     _allSortedPedidos = sortedOrders;
@@ -326,7 +336,7 @@ async function renderPedidos(isBack = false) {
     contentHtml += '<div id="pedidosFilterSummaryBar" class="pedidos-filter-summary-bar" style="display: none;"></div>';
     contentHtml += '<div id="pedidosList" class="pedidos-list">';
     if (sortedOrders.length === 0) {
-        contentHtml += `<div class="text-center p-8 text-gray-400">No hay pedidos registrados en ${currentYear}</div>`;
+        contentHtml += `<div class="text-center p-8 text-gray-400">No hay pedidos registrados en ${activeYear}</div>`;
     } else {
         contentHtml += _buildPedidosListContentHtml(sortedOrders, null);
     }
@@ -407,7 +417,7 @@ function filterPedidos() {
     const headerCountEl = document.getElementById('pedidosTableHeaderCount');
 
     if (!filter && !hasStatusFilter) {
-        const curYr = new Date().getFullYear();
+        const curYr = _getActivePedidosYear();
         if (listEl) {
             listEl.innerHTML = _allSortedPedidos.length === 0
                 ? `<div class="text-center p-8 text-gray-400">No hay pedidos registrados en ${curYr}</div>`
