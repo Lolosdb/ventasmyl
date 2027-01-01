@@ -566,7 +566,8 @@ const MANUAL_SECTIONS = [
         items: [
             { label: 'Resumen fijo superior', text: 'Siempre ves arriba el número e importe de pedidos en Almacén y los de Falta Tampo (calculando el importe pendiente). Puedes pulsarlos para filtrar la lista.' },
             { label: 'Nuevo pedido (+)', text: 'Asigna el número correlativo automático del año empezando en 1 (guardado internamente como AÑO-N, p. ej. AÑO-1) según la fecha elegida. Permite elegir o buscar cliente, anotar importe, marcar S/ Tampo (completo o parcial), añadir notas y señalar si es Nuevo Cliente.' },
-            { label: 'Buscador e Informe', text: 'Filtra al instante por Nº de pedido o tienda (también por voz) y usa el botón Informe arriba para exportar listados.' },
+            { label: 'Lista del año actual', text: 'Muestra completa toda la lista de pedidos del año en curso (sin mezclar años anteriores ni botón Mostrar más) para evitar confusiones al buscar o marcar facturados. El histórico completo sigue guardado en cada Ficha de Cliente, Totales, Cómo voy y el Informe Anual PDF.' },
+            { label: 'Buscador e Informe', text: 'Filtra al instante por Nº de pedido o tienda dentro del año actual (también por voz) y usa el botón Informe arriba para exportar listados.' },
             { label: 'Estados de pedido', text: 'Almacén (pendiente normal), S/ Tampo (sin o con parte pendiente de tampografía) y Facturado (todo facturado al 100%). Pulsa cualquier pedido para editarlo o cambiar su estado.' },
             { label: 'Cifras redondas', text: 'Los importes se gestionan siempre en cifras redondas (sin decimales ni negativos).' }
         ]

@@ -246,17 +246,15 @@ async function renderPedidos(isBack = false) {
         `
     });
 
+    const currentYear = new Date().getFullYear();
     const orders = await dataManager.getOrders();
-    // Ordenar por año descendente y luego por ID descendente
-    const sortedOrders = orders.sort((a, b) => {
-        const yearA = _getOrderYearForSort(a);
-        const yearB = _getOrderYearForSort(b);
-        if (yearB !== yearA) return yearB - yearA;
-        return (parseInt(b.displayId, 10) || 0) - (parseInt(a.displayId, 10) || 0);
-    });
+    // Mostrar solo los pedidos del año actual (ordenados por Nº descendente)
+    const sortedOrders = orders
+        .filter(o => _getOrderYearForSort(o) === currentYear)
+        .sort((a, b) => (parseInt(b.displayId, 10) || 0) - (parseInt(a.displayId, 10) || 0));
 
     _allSortedPedidos = sortedOrders;
-    _pedidosVisibleLimit = PEDIDOS_PAGE_SIZE;
+    _pedidosVisibleLimit = null;
 
     let countAlmacen = 0, sumAlmacen = 0;
     let countTampo = 0, sumTampo = 0;
@@ -328,9 +326,9 @@ async function renderPedidos(isBack = false) {
     contentHtml += '<div id="pedidosFilterSummaryBar" class="pedidos-filter-summary-bar" style="display: none;"></div>';
     contentHtml += '<div id="pedidosList" class="pedidos-list">';
     if (sortedOrders.length === 0) {
-        contentHtml += '<div class="text-center p-8 text-gray-400">No hay pedidos registrados</div>';
+        contentHtml += `<div class="text-center p-8 text-gray-400">No hay pedidos registrados en ${currentYear}</div>`;
     } else {
-        contentHtml += _buildPedidosListContentHtml(sortedOrders, _pedidosVisibleLimit);
+        contentHtml += _buildPedidosListContentHtml(sortedOrders, null);
     }
     contentHtml += '</div>';
 
@@ -354,10 +352,9 @@ async function renderPedidos(isBack = false) {
 }
 
 function loadMorePedidos() {
-    _pedidosVisibleLimit += PEDIDOS_PAGE_SIZE;
     const listEl = document.getElementById('pedidosList');
     if (listEl) {
-        listEl.innerHTML = _buildPedidosListContentHtml(_allSortedPedidos, _pedidosVisibleLimit);
+        listEl.innerHTML = _buildPedidosListContentHtml(_allSortedPedidos, null);
     }
 }
 
@@ -410,10 +407,11 @@ function filterPedidos() {
     const headerCountEl = document.getElementById('pedidosTableHeaderCount');
 
     if (!filter && !hasStatusFilter) {
+        const curYr = new Date().getFullYear();
         if (listEl) {
             listEl.innerHTML = _allSortedPedidos.length === 0
-                ? '<div class="text-center p-8 text-gray-400">No hay pedidos registrados</div>'
-                : _buildPedidosListContentHtml(_allSortedPedidos, _pedidosVisibleLimit);
+                ? `<div class="text-center p-8 text-gray-400">No hay pedidos registrados en ${curYr}</div>`
+                : _buildPedidosListContentHtml(_allSortedPedidos, null);
         }
         if (summaryBar) summaryBar.style.display = 'none';
         if (headerCountEl) headerCountEl.textContent = `Nº · TIENDA / FECHA (${_allSortedPedidos.length})`;
